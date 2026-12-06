@@ -417,14 +417,22 @@ function extractBearerUser(req) {
 
 async function handleProjectResponseNotifications({ kind, project, item, actorUser }) {
   if (!project || !item) return;
+  // Country is shared only when the person did not choose to stay anonymous.
+  const isAnonymous = Boolean(item.is_anonymous);
+  const fromName = isAnonymous ? 'Anonymous' : (item.name || 'Anonymous');
+  const countryLabel = isAnonymous ? '' : formatCountryLabel(item.country, item.continent);
+
   if (kind === 'prayer') {
     await sendProjectCreatorEmail(
       project,
-      'New prayer received for your request',
-      'Someone has just sent a prayer for your request on ChristHelper.',
+      countryLabel ? `New prayer from ${item.country} for your request` : 'New prayer received for your request',
+      countryLabel
+        ? `Someone in ${item.country} has just prayed for your request on ChristHelper.`
+        : 'Someone has just sent a prayer for your request on ChristHelper.',
       [
         `Project: ${project.title || ''}`,
-        `From: ${item.name || 'Anonymous'}`,
+        `From: ${fromName}`,
+        countryLabel ? `Praying from: ${countryLabel}` : '',
         item.message ? `Words of encouragement: ${item.message}` : ''
       ].filter(Boolean)
     );
@@ -438,7 +446,10 @@ async function handleProjectResponseNotifications({ kind, project, item, actorUs
         html: emailTemplate({
           title: 'Thank you for praying',
           intro: 'Your prayer was shared successfully on ChristHelper.',
-          details: [project.title ? `Project: ${project.title}` : ''].filter(Boolean),
+          details: [
+            project.title ? `Project: ${project.title}` : '',
+            countryLabel ? `Shared as praying from: ${countryLabel}` : ''
+          ].filter(Boolean),
           ctaLabel: 'View request',
           ctaUrl: formatProjectLink(project.id)
         }),
@@ -454,7 +465,8 @@ async function handleProjectResponseNotifications({ kind, project, item, actorUs
     'Someone has submitted a new reply for your request on ChristHelper.',
     [
       `Project: ${project.title || ''}`,
-      `From: ${item.name || 'Anonymous'}`,
+      `From: ${fromName}`,
+      countryLabel ? `Country: ${countryLabel}` : '',
       item.type ? `Reply type: ${item.type}` : '',
       item.message ? `Reply: ${item.message}` : ''
     ].filter(Boolean)
@@ -647,9 +659,71 @@ const COUNTRY_TO_CONTINENT = {
   'Zimbabwe': 'Africa'
 };
 
+// Full ISO 3166 list grouped by continent (same groups as the frontend country picker).
+// Country names come from Intl.DisplayNames so they match what browsers show.
+const CONTINENT_CODE_GROUPS = {
+  'Africa': 'DZ AO BJ BW BF BI CM CV CF TD KM CG CD CI DJ EG GQ ER SZ ET GA GM GH GN GW KE LS LR LY MG MW ML MR MU YT MA MZ NA NE NG RE RW SH ST SN SC SL SO ZA SS SD TZ TG TN UG EH ZM ZW',
+  'Antarctica': 'AQ BV TF HM GS',
+  'Asia': 'AF AM AZ BH BD BT IO BN KH CN CX CC CY GE HK IN ID IR IQ IL JP JO KZ KP KR KW KG LA LB MO MY MV MN MM NP OM PK PS PH QA SA SG LK SY TW TJ TH TL TR TM AE UZ VN YE',
+  'Europe': 'AX AL AD AT BY BE BA BG HR CZ DK EE FO FI FR DE GI GR GG HU IS IE IM IT JE LV LI LT LU MT MD MC ME NL MK NO PL PT RO RU SM RS SK SI ES SJ SE CH UA GB VA',
+  'North America': 'AI AG AW BS BB BZ BM BQ KY CR CU CW DM DO SV GL GD GP GT HT HN JM MQ MX MS NI PA PR BL KN LC MF PM VC SX TC TT US UM VG VI CA',
+  'Oceania': 'AS AU CK FJ PF GU KI MH FM NR NC NZ NU NF MP PW PG PN WS SB TK TO TV VU WF',
+  'South America': 'AR BO BR CL CO EC FK GF GY PY PE SR UY VE'
+};
+const VALID_CONTINENTS = new Set(Object.keys(CONTINENT_CODE_GROUPS));
+
+(function addIsoCountriesToContinentMap() {
+  let displayNames = null;
+  try {
+    displayNames = new Intl.DisplayNames(['en'], { type: 'region' });
+  } catch (error) {
+    displayNames = null;
+  }
+  if (!displayNames) return;
+  for (const [continent, codes] of Object.entries(CONTINENT_CODE_GROUPS)) {
+    for (const code of codes.split(' ')) {
+      try {
+        const name = displayNames.of(code);
+        if (name && name !== code && !COUNTRY_TO_CONTINENT[name]) COUNTRY_TO_CONTINENT[name] = continent;
+      } catch (error) { /* unknown code in this ICU build */ }
+    }
+  }
+})();
+
+const COUNTRY_LOOKUP = Object.keys(COUNTRY_TO_CONTINENT).reduce((acc, name) => {
+  acc[name.toLowerCase()] = name;
+  return acc;
+}, {});
+
 function detectContinentFromCountry(country) {
   const normalized = String(country || '').trim();
-  return COUNTRY_TO_CONTINENT[normalized] || '';
+  if (!normalized) return '';
+  const canonical = COUNTRY_TO_CONTINENT[normalized] ? normalized : COUNTRY_LOOKUP[normalized.toLowerCase()];
+  return canonical ? COUNTRY_TO_CONTINENT[canonical] : '';
+}
+
+// Returns the canonical country name when it is a known country, otherwise ''.
+function canonicalCountry(value) {
+  const normalized = String(value || '').trim().slice(0, 80);
+  if (!normalized) return '';
+  if (COUNTRY_TO_CONTINENT[normalized]) return normalized;
+  return COUNTRY_LOOKUP[normalized.toLowerCase()] || '';
+}
+
+// Country + continent for a user. A continent sent by the browser is used only when the
+// server cannot work it out itself (browser and server country names can differ slightly).
+function resolveCountryAndContinent(countryInput, continentInput) {
+  const raw = String(countryInput || '').trim().slice(0, 80);
+  const country = canonicalCountry(raw) || raw;
+  const clientContinent = String(continentInput || '').trim();
+  const continent = detectContinentFromCountry(country) || (VALID_CONTINENTS.has(clientContinent) ? clientContinent : '');
+  return { country, continent: country ? continent : '' };
+}
+
+// "Brazil" / "Brazil (South America)" style label for emails.
+function formatCountryLabel(country, continent) {
+  if (!country) return '';
+  return continent ? `${country} (${continent})` : country;
 }
 
 function normalizeUser(user) {
@@ -662,6 +736,8 @@ function normalizeUser(user) {
   if (!Object.prototype.hasOwnProperty.call(user, 'stripe_details_submitted')) user.stripe_details_submitted = false;
 
   if (!Object.prototype.hasOwnProperty.call(user, 'country')) user.country = '';
+  if (!user.continent && user.country) user.continent = detectContinentFromCountry(user.country) || '';
+  if (!Object.prototype.hasOwnProperty.call(user, 'continent')) user.continent = '';
   if (!Object.prototype.hasOwnProperty.call(user, 'organization_name')) user.organization_name = '';
   if (!Object.prototype.hasOwnProperty.call(user, 'show_email_publicly')) user.show_email_publicly = false;
   if (!Object.prototype.hasOwnProperty.call(user, 'allow_financial_support')) user.allow_financial_support = true;
@@ -1090,6 +1166,7 @@ function publicUser(user) {
     stripe_payouts_enabled: Boolean(user.stripe_payouts_enabled),
     stripe_details_submitted: Boolean(user.stripe_details_submitted),
     country: user.country || '',
+    continent: user.continent || detectContinentFromCountry(user.country) || '',
     organization_name: user.organization_name || '',
     show_email_publicly: Boolean(user.show_email_publicly),
     allow_financial_support: user.allow_financial_support !== false,
@@ -1204,14 +1281,41 @@ function userHasPrayedForProject(db, projectId, user) {
   return (db.prayers || []).some((item) => String(item.project_id) === String(projectId) && prayerBelongsToUser(item, user));
 }
 
-// Public copy of a prayer: never expose the internal account id.
+// Public copy of a prayer: never expose the internal account id or the email
+// address. Anonymous prayers also hide the name and the country.
 function publicPrayer(prayer) {
-  const { user_id, ...rest } = prayer || {};
+  const { user_id, email, ...rest } = prayer || {};
   if (rest.is_anonymous) {
     rest.name = 'Anonymous';
-    rest.email = '';
+    rest.country = '';
+    rest.continent = '';
   }
   return rest;
+}
+
+// Public copy of a reply: the email is only visible to the request owner / admins.
+function publicReply(reply, { includeEmail = false } = {}) {
+  const { user_id, ...result } = reply || {};
+  if (!includeEmail) delete result.email;
+  return result;
+}
+
+// Where a prayer/reply comes from. Logged-in people use the country on their account
+// (looked up fresh, the token can be older than a profile change); visitors may send a
+// country, which is accepted only when it is a known country name.
+function resolveResponderLocation(db, actorUser, payload = {}) {
+  if (actorUser?.id) {
+    const account = (db.users || []).find((item) => String(item.id) === String(actorUser.id));
+    if (account?.country) {
+      return {
+        country: account.country,
+        continent: account.continent || detectContinentFromCountry(account.country) || ''
+      };
+    }
+  }
+  const country = canonicalCountry(payload.country);
+  if (!country) return { country: '', continent: '' };
+  return { country, continent: detectContinentFromCountry(country) };
 }
 
 function publicProject(project) {
@@ -1234,6 +1338,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
   const message = String(payload.message || '').trim();
   const replyType = String(payload.type || payload.reply_type || '').trim();
   const userId = actorUser?.id ? String(actorUser.id) : '';
+  const location = resolveResponderLocation(db, actorUser, payload);
 
   if (!kind) {
     return { error: 'Response kind must be prayer or reply', status: 400 };
@@ -1267,6 +1372,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
       return {
         kind,
         item: clone(publicPrayer(existingPrayer)),
+        internalItem: clone(existingPrayer),
         message: 'Prayer support recorded. Thank you.',
         duplicate: true
       };
@@ -1279,6 +1385,8 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
       email,
       is_anonymous: Boolean(payload.is_anonymous),
       message,
+      country: location.country,
+      continent: location.continent,
       ...(userId ? { user_id: userId } : {}),
       created_at: now()
     };
@@ -1286,6 +1394,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
     return {
       kind,
       item: clone(publicPrayer(prayer)),
+      internalItem: clone(prayer),
       message: 'Prayer support recorded. Thank you.'
     };
   }
@@ -1298,7 +1407,8 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
   if (existingReply) {
     return {
       kind,
-      item: clone(existingReply),
+      item: clone(publicReply(existingReply)),
+      internalItem: clone(existingReply),
       message: 'Your response has been sent.',
       duplicate: true
     };
@@ -1311,13 +1421,17 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
     name,
     email,
     message,
+    country: location.country,
+    continent: location.continent,
+    ...(userId ? { user_id: userId } : {}),
     created_at: now()
   };
   db.replies.push(reply);
 
   return {
     kind,
-    item: clone(reply),
+    item: clone(publicReply(reply)),
+    internalItem: clone(reply),
     message: 'Your response has been sent.'
   };
 }
@@ -1367,7 +1481,7 @@ app.get(['/health','/api/health'], (req, res) => {
 });
 
 app.post('/auth/register', async (req, res) => {
-  const { name, email, password, terms_accepted } = req.body || {};
+  const { name, email, password, terms_accepted, country, continent } = req.body || {};
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'Name, email and password are required' });
   }
@@ -1377,6 +1491,7 @@ app.post('/auth/register', async (req, res) => {
 
   const normalizedEmail = String(email).trim().toLowerCase();
   const verificationCode = createNumericCode(6);
+  const location = resolveCountryAndContinent(canonicalCountry(country), continent);
 
   const createdUser = withDb((db) => {
     if (db.users.find((user) => user.email === normalizedEmail)) {
@@ -1389,6 +1504,8 @@ app.post('/auth/register', async (req, res) => {
       email: normalizedEmail,
       password_hash: bcrypt.hashSync(String(password), 10),
       role: 'supporter',
+      country: location.country,
+      continent: location.continent,
       email_verified: false,
       email_verification_code: verificationCode,
       email_verification_expires_at: addMinutesIso(30),
@@ -1628,7 +1745,7 @@ app.get('/profile', authRequired, async (req, res) => {
 });
 
 app.post('/profile/update', authRequired, (req, res) => {
-  const { name, email, country, organization_name } = req.body || {};
+  const { name, email, country, continent, organization_name } = req.body || {};
 
   const updated = withDb((db) => {
     const user = db.users.find((item) => item.id === req.user.id);
@@ -1642,7 +1759,11 @@ app.post('/profile/update', authRequired, (req, res) => {
     }
 
     if (name !== undefined) user.name = String(name).trim();
-    if (country !== undefined) user.country = String(country).trim();
+    if (country !== undefined) {
+      const location = resolveCountryAndContinent(country, continent);
+      user.country = location.country;
+      user.continent = location.continent;
+    }
     if (organization_name !== undefined) user.organization_name = String(organization_name).trim();
 
     for (const project of db.projects) {
@@ -2033,7 +2154,7 @@ app.get(['/projects/:id','/api/projects/:id'], (req, res) => {
   res.json({
     project: publicProject(project),
     prayers: clone(prayers.map(publicPrayer)),
-    replies: clone(replies),
+    replies: clone(replies.map((item) => publicReply(item, { includeEmail: canViewPrivateResponses }))),
     updates: clone(updates),
     viewer: {
       logged_in: Boolean(actorUser),
@@ -2279,7 +2400,7 @@ app.post('/projects/:id/respond', async (req, res) => {
   const db = readDb();
   const project = db.projects.find((item) => item.id === req.params.id);
   if (!result.duplicate) {
-    await handleProjectResponseNotifications({ kind: result.kind, project, item: result.item, actorUser });
+    await handleProjectResponseNotifications({ kind: result.kind, project, item: result.internalItem || result.item, actorUser });
   }
 
   res.json({
@@ -2298,7 +2419,7 @@ app.post('/projects/:id/pray', async (req, res) => {
   const db = readDb();
   const project = db.projects.find((item) => item.id === req.params.id);
   if (!result.duplicate) {
-    await handleProjectResponseNotifications({ kind: result.kind, project, item: result.item, actorUser });
+    await handleProjectResponseNotifications({ kind: result.kind, project, item: result.internalItem || result.item, actorUser });
   }
   res.json({ message: result.message, kind: result.kind, item: result.item });
 });
@@ -2312,7 +2433,7 @@ app.post('/projects/:id/reply', async (req, res) => {
   const db = readDb();
   const project = db.projects.find((item) => item.id === req.params.id);
   if (!result.duplicate) {
-    await handleProjectResponseNotifications({ kind: result.kind, project, item: result.item, actorUser });
+    await handleProjectResponseNotifications({ kind: result.kind, project, item: result.internalItem || result.item, actorUser });
   }
   res.json({ message: result.message, kind: result.kind, item: result.item });
 });

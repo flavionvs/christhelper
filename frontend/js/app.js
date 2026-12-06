@@ -531,7 +531,9 @@ function getDefaultResponderName() {
   return currentUser?.name ? String(currentUser.name) : '';
 }
 
-async function submitPrayer(projectId, { name = '', message = '', anonymous = false } = {}) {
+// email / country / continent are only sent for a visitor who just created an
+// account in the prayer popup (logged-in people get the country from their profile).
+async function submitPrayer(projectId, { name = '', message = '', anonymous = false, email = '', country = '', continent = '' } = {}) {
   const trimmedMessage = String(message || '').trim();
   const result = await api(`/projects/${projectId}/respond`, {
     method: 'POST',
@@ -539,7 +541,9 @@ async function submitPrayer(projectId, { name = '', message = '', anonymous = fa
       kind: 'prayer',
       name: anonymous ? 'Anonymous' : (String(name || '').trim() || 'Anonymous'),
       is_anonymous: Boolean(anonymous),
-      message: trimmedMessage
+      message: trimmedMessage,
+      ...(email ? { email: String(email).trim() } : {}),
+      ...(country ? { country: String(country).trim(), continent: String(continent || '').trim() } : {})
     })
   });
 
@@ -561,226 +565,373 @@ async function submitPrayer(projectId, { name = '', message = '', anonymous = fa
   return result;
 }
 
-/* ===== Gentle signup prompt after an anonymous (logged-out) prayer ===== */
-const SIGNUP_NUDGE_DISMISSED_KEY = 'christhelper.signupNudgeDismissedAt';
-const SIGNUP_NUDGE_SNOOZE_DAYS = 14;
-let signupNudgeShownThisPage = false;
+/* ===== "Where is this prayer coming from?" popup for logged-out visitors =====
+   Shown BEFORE a logged-out visitor's prayer is sent. Two choices:
+   1. Create a free account (name, email, password, country -> continent auto)
+      and send the prayer with their name and country, or sign in inline.
+   2. Send the prayer without an account (works exactly as before).
+   resolvePrayerIdentity() resolves with how to send the prayer, or null when
+   the visitor closes the popup (nothing is sent). */
+const PRAYER_GATE_SKIPPED_KEY = 'christhelper.prayerGateSkippedAt';
+// After someone chooses "pray without an account", don't ask again for this long.
+const PRAYER_GATE_SNOOZE_HOURS = 24;
+let prayerGateOpen = false;
 
-function shouldShowSignupNudge() {
-  if (currentUser || token || signupNudgeShownThisPage) return false;
+function shouldShowPrayerGate() {
+  if (currentUser || token || prayerGateOpen) return false;
   try {
-    const dismissedAt = Number(localStorage.getItem(SIGNUP_NUDGE_DISMISSED_KEY) || 0);
-    if (dismissedAt && Date.now() - dismissedAt < SIGNUP_NUDGE_SNOOZE_DAYS * 86400000) return false;
-  } catch (error) { /* storage unavailable: still show */ }
+    const skippedAt = Number(localStorage.getItem(PRAYER_GATE_SKIPPED_KEY) || 0);
+    if (skippedAt && Date.now() - skippedAt < PRAYER_GATE_SNOOZE_HOURS * 3600000) return false;
+  } catch (error) { /* storage unavailable: still ask */ }
   return true;
 }
 
-// Renders the prompt right after the prayer form. Returns true when shown.
-// Step 1: name, email, password, terms -> /auth/register
-// Step 2: 6-digit email code -> /auth/verify-email (signs them in, no page change)
-function showPrayerSignupNudge(afterElement, projectId) {
-  if (!afterElement || !shouldShowSignupNudge()) return false;
-  signupNudgeShownThisPage = true;
-  const id = encodeURIComponent(String(projectId || ''));
-  const uid = `nudge-${String(projectId || '').replace(/[^\w-]/g, '')}-${Date.now().toString(36)}`;
-  const loginHref = appPath(`login.html?next=project&id=${id}&from=prayer`);
+function resolvePrayerIdentity(prayerForm, projectId) {
+  if (!shouldShowPrayerGate()) return Promise.resolve({ mode: currentUser || token ? 'member' : 'guest' });
+  return openPrayerGate(prayerForm, projectId);
+}
 
-  // Reuse the name typed in the prayer form, unless they prayed anonymously.
-  const prayerForm = afterElement.closest('form') || afterElement;
-  const typedName = String(prayerForm.querySelector('[name="name"]')?.value || '').trim();
-  const prayedAnonymously = prayerForm.querySelector('[name="prayer_anonymous"]')?.checked;
-  const prefillName = prayedAnonymously || /^anonymous$/i.test(typedName) ? '' : typedName;
-
-  const nudge = document.createElement('aside');
-  nudge.className = 'signup-nudge';
-  nudge.setAttribute('aria-label', 'Create a free ChristHelper account');
-  nudge.innerHTML = `
-    <button type="button" class="signup-nudge__close" data-nudge-dismiss aria-label="Not now">&times;</button>
-    <div class="signup-nudge__head">
-      <span class="signup-nudge__icon" aria-hidden="true">🕊️</span>
-      <div>
-        <strong class="signup-nudge__title" data-nudge-title>Your prayer was received. Stay connected?</strong>
-        <p class="signup-nudge__text" data-nudge-text>Create a free account to keep track of the requests you pray for, see your prayers in one place, and share your own requests.</p>
-      </div>
-    </div>
-
-    <form class="signup-nudge__form" data-nudge-step="signup">
-      <div class="signup-nudge__field">
-        <label for="${uid}-name">Full name</label>
-        <input id="${uid}-name" name="name" type="text" autocomplete="name" placeholder="e.g. Maria Silva" value="${safeHtml(prefillName)}" required>
-      </div>
-      <div class="signup-nudge__field">
-        <label for="${uid}-email">Email</label>
-        <input id="${uid}-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
-      </div>
-      <div class="signup-nudge__field">
-        <label for="${uid}-password">Password</label>
-        <div class="signup-nudge__pw">
-          <input id="${uid}-password" name="password" type="password" autocomplete="new-password" placeholder="At least 6 characters" minlength="6" required>
-          <button type="button" class="signup-nudge__toggle" data-nudge-pw-toggle aria-label="Show password" aria-pressed="false">Show</button>
-        </div>
-      </div>
-      <label class="signup-nudge__check">
-        <input name="terms_accepted" type="checkbox" required>
-        <span>I agree to the <a href="${appPath('terms.html')}" target="_blank" rel="noopener">Terms &amp; Conditions</a>.</span>
-      </label>
-      <p class="signup-nudge__error" role="alert" hidden></p>
-      <button type="submit" class="btn signup-nudge__cta">Create free account</button>
-    </form>
-
-    <form class="signup-nudge__form" data-nudge-step="verify" hidden>
-      <div class="signup-nudge__field">
-        <label for="${uid}-code">6-digit code</label>
-        <input id="${uid}-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="000000" class="signup-nudge__code" required>
-      </div>
-      <p class="signup-nudge__error" role="alert" hidden></p>
-      <button type="submit" class="btn signup-nudge__cta">Verify and finish</button>
-      <p class="signup-nudge__minor">
-        <button type="button" class="btn-link" data-nudge-resend>Resend code</button>
-        · <button type="button" class="btn-link" data-nudge-back>Use a different email</button>
-      </p>
-    </form>
-
-    <div class="signup-nudge__done" data-nudge-step="done" hidden></div>
-
-    <p class="signup-nudge__foot" data-nudge-foot>
-      <span>Free · you can keep praying anonymously anytime.</span>
-      <span><a href="${loginHref}">I have an account</a> · <button type="button" class="btn-link" data-nudge-dismiss>Not now</button></span>
-    </p>
-  `;
-  afterElement.insertAdjacentElement('afterend', nudge);
-  trackEvent('signup_nudge_shown', { project_id: projectId, page_path: window.location.pathname });
-
-  const $n = (sel) => nudge.querySelector(sel);
-  const signupForm = $n('[data-nudge-step="signup"]');
-  const verifyForm = $n('[data-nudge-step="verify"]');
-  const doneBox = $n('[data-nudge-step="done"]');
-  const title = $n('[data-nudge-title]');
-  const text = $n('[data-nudge-text]');
-  let signupEmail = '';
-
-  const setError = (form, message) => {
-    const box = form.querySelector('.signup-nudge__error');
-    box.innerHTML = message || '';
-    box.hidden = !message;
-  };
-  const setBusy = (form, busy, label) => {
-    const button = form.querySelector('button[type="submit"]');
-    button.dataset.label = button.dataset.label || button.innerHTML;
-    button.disabled = busy;
-    button.innerHTML = busy ? `<span class="auth-spinner" aria-hidden="true"></span>${safeHtml(label)}` : button.dataset.label;
-  };
-  const showStep = (step) => {
-    signupForm.hidden = step !== 'signup';
-    verifyForm.hidden = step !== 'verify';
-    doneBox.hidden = step !== 'done';
-    $n('[data-nudge-foot]').hidden = step === 'done';
-  };
-
-  const dismiss = () => {
-    try { localStorage.setItem(SIGNUP_NUDGE_DISMISSED_KEY, String(Date.now())); } catch (error) { /* ignore */ }
-    trackEvent('signup_nudge_dismissed', { project_id: projectId, page_path: window.location.pathname });
-    nudge.classList.add('is-leaving');
-    window.setTimeout(() => nudge.remove(), 220);
-  };
-  nudge.querySelectorAll('[data-nudge-dismiss]').forEach((button) => button.addEventListener('click', dismiss));
-
-  $n('[data-nudge-pw-toggle]').addEventListener('click', (event) => {
-    const input = signupForm.querySelector('[name="password"]');
-    const show = input.type === 'password';
-    input.type = show ? 'text' : 'password';
-    event.currentTarget.textContent = show ? 'Hide' : 'Show';
-    event.currentTarget.setAttribute('aria-pressed', String(show));
-    event.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-  });
-
-  // Step 1: create the account.
-  signupForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!signupForm.reportValidity()) return;
-    const fd = new FormData(signupForm);
-    const payload = {
-      name: String(fd.get('name') || '').trim(),
-      email: String(fd.get('email') || '').trim(),
-      password: String(fd.get('password') || ''),
-      terms_accepted: fd.get('terms_accepted') === 'on'
+function openPrayerGate(prayerForm, projectId) {
+  return new Promise((resolve) => {
+    prayerGateOpen = true;
+    let settled = false;
+    const settle = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
     };
-    setError(signupForm, '');
-    setBusy(signupForm, true, 'Creating account...');
-    trackEvent('signup_nudge_clicked', { project_id: projectId, page_path: window.location.pathname });
-    try {
-      const data = await api('/auth/register', { method: 'POST', body: JSON.stringify(payload) });
-      trackEvent('sign_up', { method: 'email', page_path: window.location.pathname, source: 'prayer_nudge' });
-      signupEmail = data.email || payload.email;
-      title.textContent = 'Check your email';
-      text.innerHTML = `We sent a 6-digit code to <strong>${safeHtml(signupEmail)}</strong>. Enter it below to finish. Can't find it? Check your spam folder.`;
-      showStep('verify');
-      verifyForm.querySelector('[name="code"]').focus();
-    } catch (error) {
-      const exists = /already|exists|registered/i.test(error.message || '');
-      setError(signupForm, exists
-        ? `An account with this email already exists. <a href="${loginHref}">Sign in instead</a>.`
-        : safeHtml(error.message || 'Could not create your account.'));
-    } finally {
-      setBusy(signupForm, false);
-    }
-  });
 
-  // Step 2: verify the code, which also signs them in.
-  verifyForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const code = String(new FormData(verifyForm).get('code') || '').replace(/\D/g, '');
-    if (code.length !== 6) {
-      setError(verifyForm, 'Please enter the 6-digit code from your email.');
-      return;
-    }
-    setError(verifyForm, '');
-    setBusy(verifyForm, true, 'Verifying...');
-    try {
-      const data = await api('/auth/verify-email', { method: 'POST', body: JSON.stringify({ email: signupEmail, code }) });
-      setStoredAuth(data.token, data.user);
-      setAuthUi();
-      const firstName = String(data.user?.name || '').trim().split(/\s+/)[0];
-      title.textContent = `Welcome to ChristHelper${firstName ? `, ${firstName}` : ''}!`;
-      text.textContent = 'Your account is ready and you are signed in. Your future prayers will be saved to your profile.';
-      doneBox.innerHTML = `<a class="btn signup-nudge__cta" href="${appPath('profile.html')}">Go to my profile</a>`;
-      showStep('done');
-    } catch (error) {
-      setError(verifyForm, safeHtml(error.message || 'That code did not work. Please try again.'));
-    } finally {
-      setBusy(verifyForm, false);
-    }
-  });
+    const id = encodeURIComponent(String(projectId || ''));
+    const uid = `pgate-${Date.now().toString(36)}`;
+    const verifyHref = (email) => appPath(`verify-email.html?email=${encodeURIComponent(email || '')}&next=project&id=${id}`);
+    const typedName = String(prayerForm?.querySelector('[name="name"]')?.value || '').trim();
+    const prayAnonymously = Boolean(prayerForm?.querySelector('[name="prayer_anonymous"]')?.checked);
+    const prefillName = /^anonymous$/i.test(typedName) ? '' : typedName;
+    const previousFocus = document.activeElement;
 
-  $n('[data-nudge-resend]').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      const data = await api('/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email: signupEmail }) });
-      setError(verifyForm, '');
-      text.innerHTML = `${safeHtml(data.message || 'A new code is on its way')} to <strong>${safeHtml(signupEmail)}</strong>.`;
-      let seconds = 30;
-      const tick = () => {
-        if (seconds <= 0) { button.disabled = false; button.textContent = 'Resend code'; return; }
-        button.textContent = `Resend in ${seconds}s`;
-        seconds -= 1;
-        window.setTimeout(tick, 1000);
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop prayer-gate-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal-card prayer-gate" role="dialog" aria-modal="true" aria-labelledby="${uid}-title">
+        <button type="button" class="signup-nudge__close" data-gate-close aria-label="Close">&times;</button>
+        <div class="signup-nudge__head">
+          <span class="signup-nudge__icon" aria-hidden="true">🌍</span>
+          <div>
+            <strong class="signup-nudge__title" id="${uid}-title" data-gate-title>People love to know where their prayers come from</strong>
+            <p class="signup-nudge__text" data-gate-text>Create a free account and your prayer will show your name and country, so the person you are praying for can see the support coming from around the world.</p>
+          </div>
+        </div>
+
+        <form class="signup-nudge__form" data-gate-step="signup" novalidate>
+          ${prayAnonymously ? '<p class="prayer-gate__note">You ticked <strong>Anonymous</strong>, so this prayer will still be shown without your name or country.</p>' : ''}
+          <div class="signup-nudge__field">
+            <label for="${uid}-name">Full name</label>
+            <input id="${uid}-name" name="name" type="text" autocomplete="name" placeholder="e.g. Maria Silva" value="${safeHtml(prefillName)}" required>
+          </div>
+          <div class="signup-nudge__field">
+            <label for="${uid}-email">Email</label>
+            <input id="${uid}-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+          </div>
+          <div class="prayer-gate__row">
+            <div class="signup-nudge__field">
+              <label for="${uid}-country">Country</label>
+              <select id="${uid}-country" name="country" autocomplete="country-name" required></select>
+            </div>
+            <div class="signup-nudge__field">
+              <label for="${uid}-continent">Continent</label>
+              <input id="${uid}-continent" name="continent" type="text" readonly tabindex="-1" placeholder="Filled in automatically">
+            </div>
+          </div>
+          <div class="signup-nudge__field">
+            <label for="${uid}-password">Password</label>
+            <div class="signup-nudge__pw">
+              <input id="${uid}-password" name="password" type="password" autocomplete="new-password" placeholder="At least 6 characters" minlength="6" required>
+              <button type="button" class="signup-nudge__toggle" data-gate-pw-toggle aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
+          </div>
+          <label class="signup-nudge__check">
+            <input name="terms_accepted" type="checkbox" required>
+            <span>I agree to the <a href="${appPath('terms.html')}" target="_blank" rel="noopener">Terms &amp; Conditions</a>.</span>
+          </label>
+          <p class="signup-nudge__error" role="alert" hidden></p>
+          <button type="submit" class="btn signup-nudge__cta">🙏 Create account &amp; send my prayer</button>
+          <div class="prayer-gate__or"><span>or</span></div>
+          <button type="button" class="btn-outline prayer-gate__guest" data-gate-guest>Send my prayer without an account</button>
+          <p class="signup-nudge__minor">Already have an account? <button type="button" class="btn-link" data-gate-show-login>Sign in</button></p>
+        </form>
+
+        <form class="signup-nudge__form" data-gate-step="login" hidden novalidate>
+          <div class="signup-nudge__field">
+            <label for="${uid}-login-email">Email</label>
+            <input id="${uid}-login-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+          </div>
+          <div class="signup-nudge__field">
+            <label for="${uid}-login-password">Password</label>
+            <input id="${uid}-login-password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <p class="signup-nudge__error" role="alert" hidden></p>
+          <button type="submit" class="btn signup-nudge__cta">🙏 Sign in &amp; send my prayer</button>
+          <p class="signup-nudge__minor">
+            <a href="${appPath('forgot-password.html')}">Forgot password?</a>
+            · <button type="button" class="btn-link" data-gate-show-signup>Create an account instead</button>
+            · <button type="button" class="btn-link" data-gate-guest>Pray without an account</button>
+          </p>
+        </form>
+
+        <div class="prayer-gate__sending" data-gate-step="sending" hidden>
+          <span class="auth-spinner" aria-hidden="true"></span> Sending your prayer...
+        </div>
+
+        <form class="signup-nudge__form" data-gate-step="verify" hidden novalidate>
+          <div class="signup-nudge__field">
+            <label for="${uid}-code">6-digit code</label>
+            <input id="${uid}-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="000000" class="signup-nudge__code" required>
+          </div>
+          <p class="signup-nudge__error" role="alert" hidden></p>
+          <button type="submit" class="btn signup-nudge__cta">Verify and finish</button>
+          <p class="signup-nudge__minor">
+            <button type="button" class="btn-link" data-gate-resend>Resend code</button>
+            · <button type="button" class="btn-link" data-gate-close>I'll do it later</button>
+          </p>
+        </form>
+
+        <div class="signup-nudge__done" data-gate-step="done" hidden></div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    document.body.classList.add('modal-open');
+    trackEvent('signup_nudge_shown', { project_id: projectId, page_path: window.location.pathname, placement: 'before_prayer' });
+
+    const $g = (sel) => backdrop.querySelector(sel);
+    const card = $g('.prayer-gate');
+    const steps = Array.from(backdrop.querySelectorAll('[data-gate-step]'));
+    const signupForm = $g('[data-gate-step="signup"]');
+    const loginForm = $g('[data-gate-step="login"]');
+    const verifyForm = $g('[data-gate-step="verify"]');
+    const doneBox = $g('[data-gate-step="done"]');
+    const title = $g('[data-gate-title]');
+    const text = $g('[data-gate-text]');
+    let signupEmail = '';
+    let currentStep = 'signup';
+
+    setupCountryContinentFields(signupForm.querySelector('[name="country"]'), signupForm.querySelector('[name="continent"]'));
+
+    const showStep = (step) => {
+      currentStep = step;
+      steps.forEach((el) => { el.hidden = el.dataset.gateStep !== step; });
+      // Closing is safe at any step except while the prayer is being sent.
+      backdrop.querySelectorAll('.prayer-gate > [data-gate-close]').forEach((btn) => { btn.hidden = step === 'sending'; });
+    };
+    const setError = (form, message) => {
+      const box = form.querySelector('.signup-nudge__error');
+      box.innerHTML = message || '';
+      box.hidden = !message;
+    };
+    const setBusy = (form, busy, label) => {
+      const button = form.querySelector('button[type="submit"]');
+      button.dataset.label = button.dataset.label || button.innerHTML;
+      button.disabled = busy;
+      button.innerHTML = busy ? `<span class="auth-spinner" aria-hidden="true"></span>${safeHtml(label)}` : button.dataset.label;
+    };
+
+    const close = () => {
+      if (currentStep === 'sending') return;
+      if (!settled) {
+        trackEvent('signup_nudge_dismissed', { project_id: projectId, page_path: window.location.pathname, placement: 'before_prayer' });
+        settle(null);
+      }
+      document.removeEventListener('keydown', onKeydown);
+      document.body.classList.remove('modal-open');
+      backdrop.remove();
+      prayerGateOpen = false;
+      if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
+    };
+    const onKeydown = (event) => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('keydown', onKeydown);
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
+    backdrop.querySelectorAll('[data-gate-close]').forEach((btn) => btn.addEventListener('click', close));
+
+    // Option 2: pray without an account (same as before).
+    backdrop.querySelectorAll('[data-gate-guest]').forEach((btn) => btn.addEventListener('click', () => {
+      try { localStorage.setItem(PRAYER_GATE_SKIPPED_KEY, String(Date.now())); } catch (error) { /* ignore */ }
+      trackEvent('signup_nudge_dismissed', { project_id: projectId, page_path: window.location.pathname, placement: 'before_prayer', choice: 'guest' });
+      settle({ mode: 'guest' });
+      close();
+    }));
+
+    $g('[data-gate-pw-toggle]').addEventListener('click', (event) => {
+      const input = signupForm.querySelector('[name="password"]');
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      event.currentTarget.textContent = show ? 'Hide' : 'Show';
+      event.currentTarget.setAttribute('aria-pressed', String(show));
+      event.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+
+    $g('[data-gate-show-login]').addEventListener('click', () => {
+      const typedEmail = signupForm.querySelector('[name="email"]').value;
+      if (typedEmail) loginForm.querySelector('[name="email"]').value = typedEmail;
+      title.textContent = 'Welcome back';
+      text.textContent = 'Sign in and your prayer will be sent with your name and the country on your profile.';
+      showStep('login');
+      loginForm.querySelector(typedEmail ? '[name="password"]' : '[name="email"]').focus();
+    });
+    $g('[data-gate-show-signup]').addEventListener('click', () => {
+      title.textContent = 'People love to know where their prayers come from';
+      text.textContent = 'Create a free account and your prayer will show your name and country, so the person you are praying for can see the support coming from around the world.';
+      showStep('signup');
+    });
+
+    // Option 1a: create an account, then the prayer is sent with name + country.
+    signupForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!signupForm.reportValidity()) return;
+      const fd = new FormData(signupForm);
+      const payload = {
+        name: String(fd.get('name') || '').trim(),
+        email: String(fd.get('email') || '').trim(),
+        password: String(fd.get('password') || ''),
+        country: String(fd.get('country') || '').trim(),
+        continent: String(fd.get('continent') || '').trim(),
+        terms_accepted: fd.get('terms_accepted') === 'on'
       };
-      tick();
-    } catch (error) {
-      button.disabled = false;
-      setError(verifyForm, safeHtml(error.message || 'Could not resend the code.'));
-    }
-  });
+      setError(signupForm, '');
+      setBusy(signupForm, true, 'Creating account...');
+      trackEvent('signup_nudge_clicked', { project_id: projectId, page_path: window.location.pathname, placement: 'before_prayer' });
+      try {
+        const data = await api('/auth/register', { method: 'POST', body: JSON.stringify(payload) });
+        trackEvent('sign_up', { method: 'email', page_path: window.location.pathname, source: 'prayer_gate' });
+        signupEmail = data.email || payload.email;
+        showStep('sending');
+        settle({
+          mode: 'account',
+          extra: { name: payload.name, email: signupEmail, country: payload.country, continent: payload.continent },
+          onPrayed: () => {
+            const where = !prayAnonymously && payload.country ? ` from ${safeHtml(payload.country)}` : '';
+            title.textContent = 'Amen! Your prayer was sent 🙏';
+            text.innerHTML = `Your prayer${where} is on its way. One last step to finish your account: enter the 6-digit code we sent to <strong>${safeHtml(signupEmail)}</strong>. Can't find it? Check your spam folder.`;
+            showStep('verify');
+            verifyForm.querySelector('[name="code"]').focus();
+          },
+          onPrayFailed: (error) => {
+            title.textContent = 'Your account was created';
+            text.innerHTML = `We could not send your prayer (${safeHtml(error?.message || 'please try again')}). Enter the 6-digit code we sent to <strong>${safeHtml(signupEmail)}</strong>, then tap Prayed again.`;
+            showStep('verify');
+          }
+        });
+      } catch (error) {
+        const exists = /already|exists|registered/i.test(error.message || '');
+        setError(signupForm, exists
+          ? 'An account with this email already exists. <button type="button" class="btn-link" data-gate-error-login>Sign in instead</button>.'
+          : safeHtml(error.message || 'Could not create your account.'));
+        signupForm.querySelector('[data-gate-error-login]')?.addEventListener('click', () => $g('[data-gate-show-login]').click());
+      } finally {
+        setBusy(signupForm, false);
+      }
+    });
 
-  $n('[data-nudge-back]').addEventListener('click', () => {
-    title.textContent = 'Your prayer was received. Stay connected?';
-    text.textContent = 'Create a free account to keep track of the requests you pray for, see your prayers in one place, and share your own requests.';
+    // Option 1b: sign in, then the prayer is sent as that account.
+    loginForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!loginForm.reportValidity()) return;
+      const fd = new FormData(loginForm);
+      const loginEmail = String(fd.get('email') || '').trim();
+      setError(loginForm, '');
+      setBusy(loginForm, true, 'Signing in...');
+      try {
+        const data = await api('/auth/login', { method: 'POST', body: JSON.stringify({ email: loginEmail, password: String(fd.get('password') || '') }) });
+        trackEvent('login', { method: 'email', page_path: window.location.pathname, source: 'prayer_gate' });
+        setStoredAuth(data.token, data.user);
+        setAuthUi();
+        showStep('sending');
+        settle({
+          mode: 'member',
+          onPrayed: () => {
+            const firstName = String(data.user?.name || '').trim().split(/\s+/)[0];
+            const where = !prayAnonymously && data.user?.country ? ` from ${data.user.country}` : '';
+            title.textContent = `Thank you${firstName ? `, ${firstName}` : ''}! Your prayer${where} was sent 🙏`;
+            text.innerHTML = data.user?.country
+              ? 'You are signed in. Your prayers are now saved to your account.'
+              : `You are signed in. <a href="${appPath('profile.html')}">Add your country to your profile</a> so people can see where your prayers come from.`;
+            doneBox.innerHTML = '<button type="button" class="btn signup-nudge__cta" data-gate-close>Close</button>';
+            doneBox.querySelector('[data-gate-close]').addEventListener('click', close);
+            showStep('done');
+          },
+          onPrayFailed: (error) => {
+            title.textContent = 'You are signed in';
+            text.textContent = `We could not send your prayer (${error?.message || 'please try again'}). Please tap Prayed again.`;
+            doneBox.innerHTML = '<button type="button" class="btn signup-nudge__cta" data-gate-close>Close</button>';
+            doneBox.querySelector('[data-gate-close]').addEventListener('click', close);
+            showStep('done');
+          }
+        });
+      } catch (error) {
+        setError(loginForm, /verify your email/i.test(error.message || '')
+          ? `Please verify your email first. <a href="${verifyHref(loginEmail)}">Verify now</a> or send your prayer without an account.`
+          : safeHtml(error.message || 'Could not sign in.'));
+      } finally {
+        setBusy(loginForm, false);
+      }
+    });
+
+    // Finish: verify the email code, which also signs them in.
+    verifyForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const code = String(new FormData(verifyForm).get('code') || '').replace(/\D/g, '');
+      if (code.length !== 6) {
+        setError(verifyForm, 'Please enter the 6-digit code from your email.');
+        return;
+      }
+      setError(verifyForm, '');
+      setBusy(verifyForm, true, 'Verifying...');
+      try {
+        const data = await api('/auth/verify-email', { method: 'POST', body: JSON.stringify({ email: signupEmail, code }) });
+        setStoredAuth(data.token, data.user);
+        setAuthUi();
+        const firstName = String(data.user?.name || '').trim().split(/\s+/)[0];
+        title.textContent = `Welcome to ChristHelper${firstName ? `, ${firstName}` : ''}!`;
+        text.textContent = 'Your account is ready and you are signed in. Your future prayers will show your name and country.';
+        doneBox.innerHTML = `<a class="btn signup-nudge__cta" href="${appPath('profile.html')}">Go to my profile</a>
+          <button type="button" class="btn-outline prayer-gate__guest" data-gate-close>Keep browsing requests</button>`;
+        doneBox.querySelector('[data-gate-close]').addEventListener('click', close);
+        showStep('done');
+      } catch (error) {
+        setError(verifyForm, safeHtml(error.message || 'That code did not work. Please try again.'));
+      } finally {
+        setBusy(verifyForm, false);
+      }
+    });
+
+    $g('[data-gate-resend]').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api('/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email: signupEmail }) });
+        setError(verifyForm, '');
+        text.innerHTML = `${safeHtml(data.message || 'A new code is on its way')} to <strong>${safeHtml(signupEmail)}</strong>.`;
+        let seconds = 30;
+        const tick = () => {
+          if (seconds <= 0) { button.disabled = false; button.textContent = 'Resend code'; return; }
+          button.textContent = `Resend in ${seconds}s`;
+          seconds -= 1;
+          window.setTimeout(tick, 1000);
+        };
+        tick();
+      } catch (error) {
+        button.disabled = false;
+        setError(verifyForm, safeHtml(error.message || 'Could not resend the code.'));
+      }
+    });
+
     showStep('signup');
-    signupForm.querySelector('[name="email"]').focus();
+    window.setTimeout(() => {
+      const first = signupForm.querySelector(prefillName ? '[name="email"]' : '[name="name"]');
+      first?.focus();
+    }, 30);
+    card.scrollTop = 0;
   });
-
-  return true;
 }
 
 function formatResponseCountLabel(count) {
@@ -998,10 +1149,20 @@ function initProjectCardResponses(scope = document) {
 
       form.dataset.submitting = '1';
       if (submitButton) submitButton.disabled = true;
+
+      // Logged-out visitors are first offered an account so their name and country show.
+      const identity = await resolvePrayerIdentity(form, projectId);
+      if (!identity) {
+        form.dataset.submitting = '0';
+        if (submitButton) submitButton.disabled = false;
+        if (status) status.textContent = 'Your prayer has not been sent yet. Tap Prayed when you are ready.';
+        return;
+      }
       if (status) status.textContent = 'Sending...';
 
       try {
-        await submitPrayer(projectId, { name: fd.get('name'), message: fd.get('message'), anonymous: fd.get('prayer_anonymous') === 'on' });
+        const result = await submitPrayer(projectId, { name: fd.get('name'), message: fd.get('message'), anonymous: fd.get('prayer_anonymous') === 'on', ...(identity.extra || {}) });
+        identity.onPrayed?.(result);
         const messageField = form.querySelector('textarea[name="message"]');
         if (messageField) messageField.value = '';
         incrementCardResponseCount(card);
@@ -1011,17 +1172,12 @@ function initProjectCardResponses(scope = document) {
         toggle?.setAttribute('title', 'You prayed for this request. Tap to pray again.');
 
         if (status) status.textContent = 'Amen. Thank you for praying.';
-        // Logged-out visitors get a gentle invitation to sign up; keep the panel
-        // open so they can see it. Everyone else gets the usual auto-close.
-        const hadNudge = Boolean(form.parentElement?.querySelector('.signup-nudge'));
-        const nudgeShown = !hadNudge && showPrayerSignupNudge(form, projectId);
-        if (!hadNudge && !nudgeShown) {
-          window.setTimeout(() => {
-            setCardPanelOpen(card, 'pray', false);
-            if (status) status.textContent = '';
-          }, 1800);
-        }
+        window.setTimeout(() => {
+          setCardPanelOpen(card, 'pray', false);
+          if (status) status.textContent = '';
+        }, 1800);
       } catch (error) {
+        identity.onPrayFailed?.(error);
         if (status) status.textContent = error.message || 'Could not record your prayer.';
       } finally {
         form.dataset.submitting = '0';
@@ -1175,6 +1331,8 @@ function buildCombinedResponses(prayers = [], replies = []) {
     deleteKind: 'prayers',
     kind: 'Prayer',
     name: item.name || 'Anonymous',
+    // The API already hides the country of anonymous prayers; double-check here.
+    country: item.is_anonymous ? '' : (item.country || ''),
     message: item.message || '',
     typeLabel: 'Prayer',
     createdAt: item.created_at || item.createdAt || ''
@@ -1185,6 +1343,7 @@ function buildCombinedResponses(prayers = [], replies = []) {
     deleteKind: 'replies',
     kind: 'Reply',
     name: item.name || 'Anonymous',
+    country: item.country || '',
     message: item.message || '',
     typeLabel: item.type || 'Reply',
     createdAt: item.created_at || item.createdAt || ''
@@ -1236,6 +1395,7 @@ function renderDetailResponseItem(item, canManage) {
       <div class="pd-response-body">
         <div class="pd-response-head">
           <strong>${safeHtml(item.name)}</strong>
+          ${item.country ? `<span class="pd-response-country" title="${isPrayer ? 'Praying from' : 'From'} ${safeHtml(item.country)}"><span aria-hidden="true">📍</span> ${safeHtml(item.country)}</span>` : ''}
           <span class="pd-tag ${isPrayer ? 'pd-tag-prayer' : ''}">${safeHtml(item.typeLabel)}</span>
           ${item.createdAt ? `<time class="pd-response-time" datetime="${safeHtml(item.createdAt)}">${safeHtml(formatRelativeTime(item.createdAt))}</time>` : ''}
           ${canManage && item.id ? `<button class="pd-icon-btn response-delete-btn" type="button" data-response-kind="${safeHtml(item.deleteKind)}" data-response-id="${safeHtml(item.id)}" aria-label="Delete ${safeHtml(item.kind)}" title="Delete ${safeHtml(item.kind)}">🗑️</button>` : ''}
@@ -1533,10 +1693,20 @@ async function loadProjectDetails() {
 
       prayForm.dataset.submitting = '1';
       if (submitButton) submitButton.disabled = true;
+
+      // Logged-out visitors are first offered an account so their name and country show.
+      const identity = await resolvePrayerIdentity(prayForm, id);
+      if (!identity) {
+        prayForm.dataset.submitting = '0';
+        if (submitButton) submitButton.disabled = false;
+        if (status) status.textContent = 'Your prayer has not been sent yet. Tap Prayed when you are ready.';
+        return;
+      }
       if (status) status.textContent = 'Sending...';
 
       try {
-        const result = await submitPrayer(id, { name: fd.get('name'), message: fd.get('message'), anonymous: fd.get('prayer_anonymous') === 'on' });
+        const result = await submitPrayer(id, { name: fd.get('name'), message: fd.get('message'), anonymous: fd.get('prayer_anonymous') === 'on', ...(identity.extra || {}) });
+        identity.onPrayed?.(result);
         prayerCount += 1;
         refreshCounts();
         if (!result?.duplicate) prependResponse('prayer', result?.item);
@@ -1544,8 +1714,8 @@ async function loadProjectDetails() {
         const messageField = prayForm.querySelector('textarea[name="message"]');
         if (messageField) messageField.value = '';
         if (status) status.textContent = 'Amen. Thank you for praying.';
-        if (!prayForm.parentElement?.querySelector('.signup-nudge')) showPrayerSignupNudge(prayForm, id);
       } catch (error) {
+        identity.onPrayFailed?.(error);
         if (status) status.textContent = error.message || 'Could not record your prayer.';
       } finally {
         prayForm.dataset.submitting = '0';
@@ -1851,6 +2021,7 @@ function handleAuthForms() {
 
   const registerForm = $('#registerForm');
   if (registerForm) {
+    setupCountryContinentFields($('#registerCountry'), $('#registerContinent'));
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const formData = new FormData(registerForm);
@@ -2042,33 +2213,81 @@ const COUNTRY_CONTINENT_MAP = Object.entries(CONTINENT_CODE_GROUPS).reduce((acc,
 let COUNTRY_OPTIONS = [];
 let COUNTRY_NAME_TO_META = {};
 
-function buildCountryDropdown() {
-  const el = document.getElementById('projectCountry') || document.querySelector('[name="country"]');
-  if (!el) return;
+// Full list of countries (ISO 3166) with their continent, sorted by name.
+function getCountryOptions() {
+  if (COUNTRY_OPTIONS.length) return COUNTRY_OPTIONS;
 
-  const currentValue = el.value;
-  const displayNames = typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
-    ? new Intl.DisplayNames(['en'], { type: 'region' })
-    : null;
+  let displayNames = null;
+  try {
+    displayNames = typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+      ? new Intl.DisplayNames(['en'], { type: 'region' })
+      : null;
+  } catch (error) {
+    displayNames = null;
+  }
 
   COUNTRY_OPTIONS = COUNTRY_ISO_CODES
-    .map((code) => ({
-      code,
-      name: displayNames?.of(code) || code,
-      continent: COUNTRY_CONTINENT_MAP[code] || ''
-    }))
+    .map((code) => {
+      let name = code;
+      try { name = displayNames?.of(code) || code; } catch (error) { name = code; }
+      return { code, name, continent: COUNTRY_CONTINENT_MAP[code] || '' };
+    })
     .filter((item) => item.name)
     .filter((item, index, arr) => arr.findIndex((entry) => entry.name === item.name) === index)
     .sort((a, b) => a.name.localeCompare(b.name));
 
   COUNTRY_NAME_TO_META = COUNTRY_OPTIONS.reduce((acc, item) => {
     acc[item.name] = item;
+    acc[item.name.toLowerCase()] = item;
     return acc;
   }, {});
 
+  return COUNTRY_OPTIONS;
+}
+
+function findCountryMeta(value) {
+  const name = String(value || '').trim();
+  if (!name) return null;
+  getCountryOptions();
+  return COUNTRY_NAME_TO_META[name] || COUNTRY_NAME_TO_META[name.toLowerCase()] || null;
+}
+
+// <option> list for a country <select>. A saved value that is not in the list
+// (older free-text profiles, e.g. "NZ") is kept as the first option so it is not lost.
+function countryOptionsHtml(selected = '', placeholder = 'Select your country') {
+  const options = getCountryOptions();
+  const selectedMeta = findCountryMeta(selected);
+  const selectedName = selectedMeta?.name || '';
+  const legacy = String(selected || '').trim() && !selectedMeta ? String(selected).trim() : '';
+
+  return `<option value="">${safeHtml(placeholder)}</option>`
+    + (legacy ? `<option value="${safeHtml(legacy)}" data-continent="" selected>${safeHtml(legacy)}</option>` : '')
+    + options.map((item) => `<option value="${safeHtml(item.name)}" data-code="${safeHtml(item.code)}" data-continent="${safeHtml(item.continent)}"${item.name === selectedName ? ' selected' : ''}>${safeHtml(item.name)}</option>`).join('');
+}
+
+// Fills a country <select> and keeps a read-only continent field in sync with it.
+function setupCountryContinentFields(countrySelect, continentInput, selected = '') {
+  if (!countrySelect) return;
+  countrySelect.innerHTML = countryOptionsHtml(selected || countrySelect.value || '');
+  const sync = () => {
+    if (!continentInput) return;
+    const option = countrySelect.selectedOptions?.[0];
+    continentInput.value = option?.dataset?.continent || findCountryMeta(countrySelect.value)?.continent || '';
+  };
+  countrySelect.addEventListener('change', sync);
+  sync();
+}
+
+function buildCountryDropdown() {
+  const el = document.getElementById('projectCountry') || document.querySelector('[name="country"]');
+  if (!el) return;
+
+  const currentValue = el.value;
+  const options = getCountryOptions();
+
   el.innerHTML =
     '<option value="">-- Select country --</option>' +
-    COUNTRY_OPTIONS.map((item) => `
+    options.map((item) => `
       <option value="${safeHtml(item.name)}" data-code="${safeHtml(item.code)}" data-continent="${safeHtml(item.continent)}">
         ${safeHtml(item.name)}
       </option>
@@ -2087,7 +2306,7 @@ function detectContinentFromCountry(country) {
   const normalized = normalizeCountryName(country);
   if (!normalized) return '';
 
-  return COUNTRY_NAME_TO_META[normalized]?.continent || '';
+  return findCountryMeta(normalized)?.continent || '';
 }
 
 function fillContinentFromCountry() {
@@ -2772,7 +2991,13 @@ async function handleProfilePage() {
 
                 <label class="field">
                   <span>Country</span>
-                  <input type="text" id="profileCountry" value="${safeHtml(getProfileFieldValue(mergedUser, 'country'))}" placeholder="New Zealand">
+                  <select id="profileCountry" autocomplete="country-name"></select>
+                  <small class="muted">Shown next to your prayers and replies (never when you pray anonymously).</small>
+                </label>
+
+                <label class="field">
+                  <span>Continent</span>
+                  <input type="text" id="profileContinent" readonly tabindex="-1" placeholder="Filled in automatically">
                 </label>
 
                 <label class="field">
@@ -2857,6 +3082,9 @@ async function handleProfilePage() {
       </section>
     `;
 
+    setupCountryContinentFields($('#profileCountry'), $('#profileContinent'), getProfileFieldValue(mergedUser, 'country'));
+    if (!$('#profileContinent')?.value && mergedUser?.continent) $('#profileContinent').value = mergedUser.continent;
+
     let activeProjectFilter = 'all';
     renderProfileProjectList(projects, activeProjectFilter);
     attachProfileProjectActions(projects);
@@ -2874,6 +3102,7 @@ async function handleProfilePage() {
         name: $('#profileName')?.value?.trim() || '',
         email: $('#profileEmail')?.value?.trim() || '',
         country: $('#profileCountry')?.value?.trim() || '',
+        continent: $('#profileContinent')?.value?.trim() || '',
         organization_name: $('#profileOrganisation')?.value?.trim() || ''
       };
 

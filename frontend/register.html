@@ -57,6 +57,17 @@
             <div class="auth-field__control"><input id="registerEmail" name="email" type="email" autocomplete="email" placeholder="you@example.com" inputmode="email" required></div>
             <small class="auth-field__hint">We&rsquo;ll send a 6-digit code to confirm it&rsquo;s you.</small>
           </div>
+          <div class="auth-field-row">
+            <div class="auth-field">
+              <label for="registerCountry">Country</label>
+              <div class="auth-field__control"><select id="registerCountry" name="country" autocomplete="country-name" required><option value="">Select your country</option></select></div>
+            </div>
+            <div class="auth-field">
+              <label for="registerContinent">Continent</label>
+              <div class="auth-field__control"><input id="registerContinent" name="continent" type="text" readonly tabindex="-1" placeholder="Filled in automatically"></div>
+            </div>
+          </div>
+          <small class="auth-field__hint auth-field__hint--tight">People love to know where prayers come from. Your country is shown next to your prayers, never when you pray anonymously.</small>
           <div class="auth-field">
             <label for="registerPassword">Password</label>
             <div class="auth-field__control"><input id="registerPassword" name="password" type="password" autocomplete="new-password" placeholder="At least 6 characters" minlength="6" required><button type="button" class="auth-field__toggle" data-password-toggle aria-label="Show password" aria-pressed="false">Show</button></div>

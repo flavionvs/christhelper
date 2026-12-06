@@ -87,7 +87,12 @@
 
             <label class="field">
               <span>Country</span>
-              <input type="text" id="profileCountry" placeholder="New Zealand">
+              <select id="profileCountry" autocomplete="country-name"><option value="">Select your country</option></select>
+            </label>
+
+            <label class="field">
+              <span>Continent</span>
+              <input type="text" id="profileContinent" readonly tabindex="-1" placeholder="Filled in automatically">
             </label>
 
             <label class="field">
