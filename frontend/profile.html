@@ -53,133 +53,16 @@
     </div>
   </header>
 
-  <main class="page-wrap">
+  <main class="page-wrap pf-page">
     <div class="container">
-      <section class="hero compact-hero">
-        <div>
-          <span class="eyebrow">My account</span>
-          <h1>Profile</h1>
-          <p>
-            Manage your account details and request preferences.
-          </p>
-        </div>
-      </section>
-
-
-
       <div id="profilePage">
-        <section class="card profile-card">
-          <div class="section-heading">
-            <h2>Personal Details</h2>
-            <p>Manage your main profile information.</p>
-          </div>
-
-          <div class="form-grid">
-            <label class="field">
-              <span>Name</span>
-              <input type="text" id="profileName" placeholder="Your full name">
-            </label>
-
-            <label class="field">
-              <span>Email</span>
-              <input type="email" id="profileEmail" placeholder="you@example.com">
-            </label>
-
-            <label class="field">
-              <span>Country</span>
-              <select id="profileCountry" autocomplete="country-name"><option value="">Select your country</option></select>
-            </label>
-
-            <label class="field">
-              <span>Continent</span>
-              <input type="text" id="profileContinent" readonly tabindex="-1" placeholder="Filled in automatically">
-            </label>
-
-            <label class="field">
-              <span>Church / Organisation</span>
-              <input type="text" id="profileOrganisation" placeholder="Optional">
-            </label>
-          </div>
-
-          <div class="inline-actions">
-            <button class="btn" id="saveProfileBtn" type="button">Save profile</button>
-          </div>
-        </section>
-
-        <section class="card profile-card">
-          <div class="section-heading">
-            <h2>Preferences</h2>
-            <p>Control what appears publicly on your profile and requests.</p>
-          </div>
-
-          <div class="form-grid">
-            <label class="checkbox-field">
-              <input type="checkbox" id="showEmailPublicly">
-              <span>Show my email publicly on requests</span>
-            </label>
-
-            <label class="checkbox-field">
-              <input type="checkbox" id="allowPrayerRequests">
-              <span>Allow prayer support and prayer counters</span>
-            </label>
-
-            <label class="checkbox-field">
-              <input type="checkbox" id="allowReplies">
-              <span>Allow public replies and encouragement messages</span>
-            </label>
-
-            <label class="checkbox-field">
-              <input type="checkbox" id="hideArchivedProjects">
-              <span>Hide archived requests from my public profile</span>
-            </label>
-
-            <label class="checkbox-field">
-              <input type="checkbox" id="excludeClosedProjects">
-              <span>Exclude completed / closed requests from public listings</span>
-            </label>
-
-            <label class="checkbox-field">
-              <input type="checkbox" id="receiveEngagementEmails" checked>
-              <span>Receive twice-weekly prayer request emails</span>
-            </label>
-          </div>
-
-          <div class="inline-actions">
-            <button class="btn" id="savePreferencesBtn" type="button">Save preferences</button>
-          </div>
-        </section>
-
-        <section class="card profile-card">
-          <div class="section-heading">
-            <h2>Account Options</h2>
-            <p>Manage account access and data options.</p>
-          </div>
-
-          <div class="inline-actions">
-            <button class="btn-outline" id="changePasswordBtn" type="button">Change password</button>
-            <button class="btn-outline" id="downloadDataBtn" type="button">Download my data</button>
-            <button class="btn-outline danger" id="deactivateAccountBtn" type="button">Deactivate account</button>
-          </div>
-        </section>
-
-        <section class="card profile-card">
-          <div class="section-heading">
-            <h2>My Requests</h2>
-            <p>Quick access to active, draft, archived, and excluded requests.</p>
-          </div>
-
-          <div class="project-tabs">
-            <button class="btn-outline" type="button" data-project-filter="all">All</button>
-            <button class="btn-outline" type="button" data-project-filter="active">Active</button>
-            <button class="btn-outline" type="button" data-project-filter="draft">Drafts</button>
-            <button class="btn-outline" type="button" data-project-filter="archived">Archived</button>
-            <button class="btn-outline" type="button" data-project-filter="excluded">Excluded</button>
-          </div>
-
-          <div id="profileProjectsList" class="stack-list">
-            <p class="muted">Your requests will load here.</p>
-          </div>
-        </section>
+        <div class="pf pf-loading" aria-busy="true">
+          <section class="pf-hero">
+            <span class="pf-hero-avatar pf-skel"></span>
+            <div class="pf-hero-text"><span class="pf-skel pf-skel-line"></span><span class="pf-skel pf-skel-line short"></span></div>
+          </section>
+        </div>
+        <noscript><p>Please enable JavaScript to manage your profile.</p></noscript>
       </div>
     </div>
   </main>
@@ -223,4 +106,4 @@
 
   <script src="js/app.js"></script>
 </body>
-</html
+</html>

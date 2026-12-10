@@ -331,6 +331,7 @@ function setAuthUi() {
 
   const nameEl = $('#navUserName');
   if (nameEl) nameEl.textContent = currentUser ? currentUser.name : '';
+  syncNavAvatar();
 
   const stripeStateEls = document.querySelectorAll('[data-stripe-state]');
   stripeStateEls.forEach((el) => {
@@ -341,6 +342,21 @@ function setAuthUi() {
     } else {
       el.textContent = 'Stripe setup pending';
     }
+  });
+}
+
+// A small, quiet avatar next to "Hi, name" in the header (only when one was chosen).
+function syncNavAvatar() {
+  document.querySelectorAll('.nav-user-greeting').forEach((greeting) => {
+    greeting.querySelector('.nav-user-avatar')?.remove();
+    const key = currentUser?.avatar;
+    if (!currentUser || !getAvatarDef(key)) return;
+    const link = document.createElement('a');
+    link.href = appPath('profile.html');
+    link.className = 'nav-user-avatar';
+    link.setAttribute('aria-label', 'Your profile');
+    link.innerHTML = avatarBadge({ avatar: key, size: 'xs', fallback: 'none' });
+    greeting.prepend(link);
   });
 }
 
@@ -1333,6 +1349,7 @@ function buildCombinedResponses(prayers = [], replies = []) {
     name: item.name || 'Anonymous',
     // The API already hides the country of anonymous prayers; double-check here.
     country: item.is_anonymous ? '' : (item.country || ''),
+    avatar: item.is_anonymous ? '' : (item.avatar || ''),
     message: item.message || '',
     typeLabel: 'Prayer',
     createdAt: item.created_at || item.createdAt || ''
@@ -1344,6 +1361,7 @@ function buildCombinedResponses(prayers = [], replies = []) {
     kind: 'Reply',
     name: item.name || 'Anonymous',
     country: item.country || '',
+    avatar: item.avatar || '',
     message: item.message || '',
     typeLabel: item.type || 'Reply',
     createdAt: item.created_at || item.createdAt || ''
@@ -1386,12 +1404,182 @@ function getInitials(name) {
   return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 }
 
+/* ===== Biblical avatars ===== */
+// Each avatar is a small inline SVG (64x64) so it works offline, scales crisply and
+// needs no image hosting. `key` is what the API stores on the user (users.avatar).
+const CH_AVATARS = [
+  {
+    key: 'lamb', name: 'Lamb', ref: 'John 1:29', note: 'Behold, the Lamb of God',
+    bg: ['#eef6ff', '#dbeafe'],
+    svg: `<path d="M12 55c8-3 32-3 40 0" stroke="#9cc58a" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <g transform="translate(4 1)"><g stroke="#6b7a8f" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M22 44v8M28 45v8M38 45v8M44 44v8" stroke="#4b5563" stroke-width="2.6"/>
+      <g fill="#fff">
+        <circle cx="22" cy="36" r="7"/><circle cx="29" cy="31" r="7.5"/><circle cx="37" cy="31" r="7.5"/>
+        <circle cx="43" cy="37" r="7"/><circle cx="36" cy="42" r="7"/><circle cx="27" cy="42" r="7"/>
+        <circle cx="32" cy="37" r="8" stroke="none"/>
+      </g>
+      <ellipse cx="18" cy="29" rx="6" ry="7.5" fill="#f5e9dc" transform="rotate(-15 18 29)"/>
+      <path d="M13 24c-4 0-6 2-6 3.5 2.5.6 5 0 7-1.5" fill="#f5e9dc"/>
+      <circle cx="20" cy="21.5" r="3.6" fill="#fff"/>
+    </g>
+    <circle cx="16.4" cy="28.5" r="1.3" fill="#1f2937"/>
+    <path d="M15.5 34.2c1 .7 2.2.7 3.1 0" stroke="#9a7b62" stroke-width="1.2" fill="none" stroke-linecap="round"/></g>`
+  },
+  {
+    key: 'dove', name: 'Dove', ref: 'Matthew 3:16', note: 'The Spirit descending like a dove',
+    bg: ['#f0f9ff', '#d6ecfb'],
+    svg: `<g stroke="#5b7083" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" fill="#fff">
+      <path d="M14 38c6-1 10-4 13-8l9-2c4 0 7 2 9 5l7 1-5 3c-2 4-7 7-14 7-7 0-14-2-19-6z"/>
+      <path d="M27 31c-2-8 0-15 6-21 2 7 3 13 3 18" />
+      <path d="M33 30c3-6 8-10 15-12-2 6-5 11-10 13"/>
+      <path d="M17 40l-6 4 9-1" />
+    </g>
+    <circle cx="44.5" cy="32" r="1.2" fill="#1f2937"/>
+    <path d="M52 34l3.5-.5" stroke="#e2a23b" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M53 37c-2 2-5 3-8 3" stroke="#6aa84f" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    <ellipse cx="47" cy="40.5" rx="2.4" ry="1.2" fill="#8bc34a" transform="rotate(-20 47 40.5)"/>`
+  },
+  {
+    key: 'fish', name: 'Ichthys', ref: 'Matthew 4:19', note: 'I will make you fishers of men',
+    bg: ['#ecfeff', '#cdeff5'],
+    svg: `<path d="M10 32c8-11 22-14 34-6l10-7v26l-10-7c-12 8-26 5-34-6z" fill="#fff" stroke="#1d6f86" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M10 32c8-11 22-14 34-6M10 32c8 11 22 14 34 6" fill="none" stroke="#1d6f86" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="20" cy="30" r="1.6" fill="#1d6f86"/>
+    <path d="M28 52c3-2 6-2 9 0s6 2 9 0" stroke="#7cc4d6" stroke-width="1.8" fill="none" stroke-linecap="round"/>`
+  },
+  {
+    key: 'cross', name: 'Cross', ref: '1 Corinthians 1:18', note: 'The message of the cross is the power of God',
+    bg: ['#fff8eb', '#fde9c2'],
+    svg: `<circle cx="32" cy="27" r="15" fill="#fff3d1"/>
+    <path d="M28 10h8v12h11v8H36v24h-8V30H17v-8h11z" fill="#8a5a2b" stroke="#5e3a17" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M30.5 13v38M20 26h24" stroke="#a87443" stroke-width="1" opacity=".7"/>
+    <path d="M12 55c6-3 34-3 40 0" stroke="#b9a37a" stroke-width="2" fill="none" stroke-linecap="round"/>`
+  },
+  {
+    key: 'olive', name: 'Olive branch', ref: 'Genesis 8:11', note: 'A freshly plucked olive leaf — peace',
+    bg: ['#f3f9ec', '#ddeccb'],
+    svg: `<path d="M14 52C24 42 34 30 50 13" stroke="#6b4f2a" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <g fill="#7aa64a" stroke="#4f7a2b" stroke-width="1.2">
+      <ellipse cx="23" cy="38" rx="7" ry="3" transform="rotate(-70 23 38)"/>
+      <ellipse cx="27" cy="44" rx="7" ry="3" transform="rotate(10 27 44)"/>
+      <ellipse cx="31" cy="28" rx="7" ry="3" transform="rotate(-75 31 28)"/>
+      <ellipse cx="36" cy="34" rx="7" ry="3" transform="rotate(5 36 34)"/>
+      <ellipse cx="40" cy="19" rx="7" ry="3" transform="rotate(-80 40 19)"/>
+      <ellipse cx="45" cy="24" rx="7" ry="3" transform="rotate(0 45 24)"/>
+    </g>
+    <circle cx="20" cy="47" r="3" fill="#4b5d2a"/><circle cx="33" cy="38.5" r="2.6" fill="#4b5d2a"/>`
+  },
+  {
+    key: 'lamp', name: 'Lamp', ref: 'Psalm 119:105', note: 'Your word is a lamp to my feet',
+    bg: ['#fff7ed', '#fde3c3'],
+    svg: `<circle cx="47" cy="22" r="10" fill="#ffe8a3" opacity=".8"/>
+    <path d="M47 14c4 4 4 9 0 12-4-3-4-8 0-12z" fill="#f59e0b" stroke="#c26a06" stroke-width="1.2"/>
+    <path d="M47 19c1.6 2 1.6 4 0 5.5-1.6-1.5-1.6-3.5 0-5.5z" fill="#fde68a"/>
+    <path d="M10 36c0-5 8-8 20-8 8 0 14 1 18 3l2 3c-3 6-12 10-21 10-11 0-19-3-19-8z" fill="#c9824a" stroke="#7c4a22" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M44 31l3-4" stroke="#7c4a22" stroke-width="3" stroke-linecap="round"/>
+    <path d="M11 36c-4 0-5-5-1-6" fill="none" stroke="#7c4a22" stroke-width="2" stroke-linecap="round"/>
+    <ellipse cx="27" cy="30.5" rx="6" ry="1.6" fill="#7c4a22"/>
+    <path d="M22 46h12v4H22z" fill="#a8653a" stroke="#7c4a22" stroke-width="1.4"/>`
+  },
+  {
+    key: 'bread', name: 'Bread of life', ref: 'John 6:35', note: 'I am the bread of life',
+    bg: ['#fffaf0', '#f8e4c8'],
+    svg: `<path d="M9 40c0-11 10-18 23-18s23 7 23 18c0 4-3 7-7 7H16c-4 0-7-3-7-7z" fill="#e3a45a" stroke="#9a5a1f" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M18 27c3 3 3 7 1 10M27 23c3 4 3 9 1 13M37 23c3 4 3 9 1 13M46 27c2 3 2 7 0 10" stroke="#fbe2b8" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <path d="M12 51h40" stroke="#c99a64" stroke-width="2.2" stroke-linecap="round"/>`
+  },
+  {
+    key: 'vine', name: 'True vine', ref: 'John 15:5', note: 'I am the vine; you are the branches',
+    bg: ['#f6f2ff', '#e4dcf8'],
+    svg: `<path d="M18 10c6 2 10 6 12 12" stroke="#6b4f2a" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <path d="M14 12c-3 3-2 8 3 9 3-4 1-8-3-9z" fill="#7aa64a" stroke="#4f7a2b" stroke-width="1.2"/>
+    <path d="M38 16c5-3 11 0 11 5-5 3-10 0-11-5z" fill="#7aa64a" stroke="#4f7a2b" stroke-width="1.2"/>
+    <path d="M30 22c3-3 6-5 9-6" stroke="#6b4f2a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <g fill="#7c5cc4" stroke="#4c3489" stroke-width="1.1">
+      <circle cx="25" cy="27" r="4"/><circle cx="33" cy="27" r="4"/><circle cx="41" cy="28" r="3.6"/>
+      <circle cx="29" cy="34" r="4"/><circle cx="37" cy="34" r="4"/>
+      <circle cx="25" cy="34.5" r="3.4"/>
+      <circle cx="33" cy="41" r="4"/><circle cx="27.5" cy="41" r="3.2"/><circle cx="38.5" cy="40.5" r="3.2"/>
+      <circle cx="31" cy="48" r="3.6"/><circle cx="36" cy="47" r="2.8"/>
+    </g>
+    <circle cx="23.8" cy="25.8" r="1" fill="#fff" opacity=".6"/><circle cx="31.8" cy="25.8" r="1" fill="#fff" opacity=".6"/>`
+  },
+  {
+    key: 'staff', name: 'Shepherd’s staff', ref: 'Psalm 23:4', note: 'Your rod and your staff, they comfort me',
+    bg: ['#f1f7f2', '#d7eadb'],
+    svg: `<path d="M30 56V20c0-7 5-11 11-11s10 4 10 9-3 8-7 8" stroke="#7c4a22" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <path d="M30 56V20c0-7 5-11 11-11s10 4 10 9-3 8-7 8" stroke="#b07a46" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+    <path d="M12 56c5-6 10-6 14 0M36 56c5-6 12-7 17 0" stroke="#6aa84f" stroke-width="2" fill="none" stroke-linecap="round"/>`
+  },
+  {
+    key: 'ark', name: 'Noah’s ark', ref: 'Genesis 9:13', note: 'I set my bow in the cloud',
+    bg: ['#eef7ff', '#d6e8fb'],
+    svg: `<path d="M8 30a24 24 0 0 1 48 0" fill="none" stroke="#f87171" stroke-width="2.4"/>
+    <path d="M12 30a20 20 0 0 1 40 0" fill="none" stroke="#fbbf24" stroke-width="2.4"/>
+    <path d="M16 30a16 16 0 0 1 32 0" fill="none" stroke="#34d399" stroke-width="2.4"/>
+    <path d="M20 30a12 12 0 0 1 24 0" fill="none" stroke="#60a5fa" stroke-width="2.4"/>
+    <path d="M22 34h20v-6H22z" fill="#d6a66d" stroke="#7c4a22" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M20 28l12-5 12 5" fill="#b9773a" stroke="#7c4a22" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M9 36h46l-6 9H15z" fill="#a8653a" stroke="#6b3a14" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M8 50c4-2 8-2 12 0s8 2 12 0 8-2 12 0 8 2 12 0" stroke="#3b82f6" stroke-width="2" fill="none" stroke-linecap="round"/>`
+  },
+  {
+    key: 'star', name: 'Star of Bethlehem', ref: 'Matthew 2:10', note: 'When they saw the star, they rejoiced',
+    bg: ['#eef2ff', '#d9defa'],
+    svg: `<circle cx="32" cy="28" r="13" fill="#fff7d6" opacity=".9"/>
+    <path d="M32 8l4 15 15 5-15 5-4 23-4-23-15-5 15-5z" fill="#fbbf24" stroke="#b7791f" stroke-width="1.4" stroke-linejoin="round"/>
+    <circle cx="14" cy="14" r="1.3" fill="#a5b4fc"/><circle cx="50" cy="12" r="1.6" fill="#a5b4fc"/><circle cx="52" cy="44" r="1.2" fill="#a5b4fc"/><circle cx="12" cy="42" r="1.4" fill="#a5b4fc"/>`
+  },
+  {
+    key: 'crown', name: 'Crown of life', ref: 'Revelation 2:10', note: 'Be faithful, and I will give you the crown of life',
+    bg: ['#fffbea', '#fbecb8'],
+    svg: `<path d="M12 44l-2-22 11 10 11-16 11 16 11-10-2 22z" fill="#fcd34d" stroke="#b7791f" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M12 44h40v6H12z" fill="#f59e0b" stroke="#b7791f" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="32" cy="38" r="3" fill="#ef4444" stroke="#991b1b" stroke-width="1"/>
+    <circle cx="21" cy="40" r="2" fill="#3b82f6"/><circle cx="43" cy="40" r="2" fill="#10b981"/>
+    <circle cx="10" cy="21" r="2.2" fill="#fcd34d" stroke="#b7791f" stroke-width="1.2"/><circle cx="32" cy="15" r="2.4" fill="#fcd34d" stroke="#b7791f" stroke-width="1.2"/><circle cx="54" cy="21" r="2.2" fill="#fcd34d" stroke="#b7791f" stroke-width="1.2"/>`
+  }
+];
+
+const CH_AVATAR_MAP = new Map(CH_AVATARS.map((a) => [a.key, a]));
+
+function getAvatarDef(key) {
+  return CH_AVATAR_MAP.get(String(key || '').trim()) || null;
+}
+
+// Returns the bare <svg> for an avatar key (or '' when the key is unknown / "none").
+function avatarSvg(key, { title = '' } = {}) {
+  const def = getAvatarDef(key);
+  if (!def) return '';
+  const gid = `chav-${def.key}-${Math.random().toString(36).slice(2, 8)}`;
+  return `<svg class="ch-avatar-svg" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" ${title ? `role="img" aria-label="${safeHtml(title)}"` : 'aria-hidden="true" focusable="false"'}>
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${def.bg[0]}"/><stop offset="1" stop-color="${def.bg[1]}"/></linearGradient></defs>
+    <rect width="64" height="64" fill="url(#${gid})"/>
+    ${def.svg}
+  </svg>`;
+}
+
+// A round avatar badge. Falls back to initials when the person chose no avatar.
+function avatarBadge({ avatar = '', name = '', size = 'sm', className = '', fallback = 'initials' } = {}) {
+  const def = getAvatarDef(avatar);
+  const sizeClass = `ch-avatar--${size}`;
+  if (def) {
+    return `<span class="ch-avatar ${sizeClass} ${className}" title="${safeHtml(def.name)}">${avatarSvg(def.key)}</span>`;
+  }
+  if (fallback === 'none') return '';
+  return `<span class="ch-avatar ch-avatar--initials ${sizeClass} ${className}" aria-hidden="true">${safeHtml(getInitials(name))}</span>`;
+}
+
+
 function renderDetailResponseItem(item, canManage) {
   const isPrayer = item.kind === 'Prayer';
   const hasMessage = Boolean(String(item.message || '').trim());
   return `
     <li class="pd-response ${isPrayer ? 'is-prayer' : 'is-reply'}">
-      <span class="pd-avatar" aria-hidden="true">${isPrayer && !hasMessage ? '🙏' : safeHtml(getInitials(item.name))}</span>
+      ${getAvatarDef(item.avatar)
+        ? `<span class="pd-avatar pd-avatar--art" title="${safeHtml(getAvatarDef(item.avatar).name)}">${avatarSvg(item.avatar)}${isPrayer ? '<span class="pd-avatar-pray" aria-hidden="true">🙏</span>' : ''}</span>`
+        : `<span class="pd-avatar" aria-hidden="true">${isPrayer && !hasMessage ? '🙏' : safeHtml(getInitials(item.name))}</span>`}
       <div class="pd-response-body">
         <div class="pd-response-head">
           <strong>${safeHtml(item.name)}</strong>
@@ -1477,7 +1665,7 @@ async function loadProjectDetails() {
             ${isReviewed ? '<span class="review-status-icon review-status-icon-lg" title="Visible" aria-label="Visible">✓</span>' : ''}
           </div>
           <p class="pd-byline">
-            ${organization ? `<span>${safeHtml(organization)}</span>` : ''}
+            ${organization ? `<span class="pd-byline-who">${!project.is_anonymous && getAvatarDef(project.requester_avatar) ? avatarBadge({ avatar: project.requester_avatar, size: 'xs', fallback: 'none' }) : ''}${safeHtml(organization)}</span>` : ''}
             ${project.created_at ? `<span>Posted ${safeHtml(formatFriendlyDate(project.created_at))}</span>` : ''}
           </p>
 
@@ -2862,86 +3050,177 @@ function profileProjectStatus(project) {
   return 'active';
 }
 
+const PROFILE_STATUS_LABELS = { active: 'Active', draft: 'Draft', archived: 'Archived', excluded: 'Excluded' };
+
 function renderProfileProjectList(projects, filter = 'all') {
   const list = $('#profileProjectsList');
   if (!list) return;
 
-  const items = (projects || []).filter((project) => {
-    if (filter === 'all') return true;
-    return profileProjectStatus(project) === filter;
-  });
+  const items = (projects || []).filter((project) => filter === 'all' || profileProjectStatus(project) === filter);
 
-  list.innerHTML = items.length
-    ? items.map(project => {
-        const status = profileProjectStatus(project);
-        return `
-          <div class="item">
-            <strong>${safeHtml(project.title)}</strong>
-            <div class="muted" style="margin-top:6px;">${safeHtml(project.summary || '')}</div>
-
-            <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-              <span class="badge">${safeHtml(status)}</span>
-              <span class="badge">${project.needs_financial_support ? (project.admin_reviewed ? 'Reviewed' : 'Pending review') : 'Live'}</span>
-              
-              
-              ${responseCountBadge(project)}
-            </div>
-
-            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-              <a class="btn-outline" href="/project.html?id=${project.id}">View</a>
-              ${status !== 'archived' ? `<button class="btn-outline" type="button" data-project-action="archive" data-project-id="${project.id}">Archive</button>` : ''}
-              ${status === 'archived' ? `<button class="btn-outline" type="button" data-project-action="restore" data-project-id="${project.id}">Restore</button>` : ''}
-              ${status !== 'excluded' ? `<button class="btn-outline" type="button" data-project-action="exclude" data-project-id="${project.id}">Exclude</button>` : ''}
-              ${status === 'excluded' ? `<button class="btn-outline" type="button" data-project-action="include" data-project-id="${project.id}">Include</button>` : ''}
-            </div>
-          </div>
-        `;
-      }).join('')
-    : '<p class="muted">No requests in this section.</p>';
-}
-
-async function tryProfileAction(path, body, fallbackMessage) {
-  try {
-    return await api(path, { method: 'POST', body: JSON.stringify(body || {}) });
-  } catch (error) {
-    if (fallbackMessage) alert(fallbackMessage);
-    else alert(error.message);
-    return null;
+  if (!items.length) {
+    list.innerHTML = `
+      <div class="pf-empty">
+        <span class="pf-empty-icon" aria-hidden="true">🕊️</span>
+        <p>${filter === 'all' ? 'You have not shared a request yet.' : `No ${safeHtml((PROFILE_STATUS_LABELS[filter] || filter).toLowerCase())} requests.`}</p>
+        ${filter === 'all' ? `<a class="btn" href="${appPath('submit.html')}">Share your first request</a>` : ''}
+      </div>`;
+    return;
   }
+
+  list.innerHTML = items.map((project) => {
+    const status = profileProjectStatus(project);
+    const prayers = Number(project.prayer_count || 0);
+    const replies = Number(project.reply_count || 0);
+    const id = encodeURIComponent(project.id);
+    const reviewLabel = project.needs_financial_support ? (project.admin_reviewed ? 'Reviewed' : 'Pending review') : 'Live';
+    return `
+      <article class="pf-request">
+        <div class="pf-request-main">
+          <div class="pf-request-top">
+            <span class="pf-status pf-status--${safeHtml(status)}">${safeHtml(PROFILE_STATUS_LABELS[status] || status)}</span>
+            ${status === 'active' ? `<span class="pf-request-review">${safeHtml(reviewLabel)}</span>` : ''}
+            ${project.created_at ? `<span class="pf-request-date">${safeHtml(formatFriendlyDate(project.created_at))}</span>` : ''}
+          </div>
+          <h3><a href="${appPath(`project.html?id=${id}`)}">${safeHtml(project.title || 'Untitled request')}</a></h3>
+          ${project.summary ? `<p>${safeHtml(project.summary)}</p>` : ''}
+          <div class="pf-request-counts">
+            <span><span aria-hidden="true">🙏</span> ${prayers} ${prayers === 1 ? 'prayer' : 'prayers'}</span>
+            <span><span aria-hidden="true">💬</span> ${replies} ${replies === 1 ? 'reply' : 'replies'}</span>
+          </div>
+        </div>
+        <div class="pf-request-actions">
+          <a class="pf-btn" href="${appPath(`project.html?id=${id}`)}">View</a>
+          ${status !== 'archived'
+            ? `<button class="pf-btn" type="button" data-project-action="archive" data-project-id="${safeHtml(project.id)}">Archive</button>`
+            : `<button class="pf-btn" type="button" data-project-action="restore" data-project-id="${safeHtml(project.id)}">Restore</button>`}
+          ${status !== 'excluded'
+            ? `<button class="pf-btn" type="button" data-project-action="exclude" data-project-id="${safeHtml(project.id)}" title="Hide from public listings">Exclude</button>`
+            : `<button class="pf-btn" type="button" data-project-action="include" data-project-id="${safeHtml(project.id)}">Include</button>`}
+        </div>
+      </article>
+    `;
+  }).join('');
 }
 
-function attachProfileProjectActions(projectsRef) {
+/* ----- small UI helpers for the profile page ----- */
+function profileToast(message, tone = 'success') {
+  let host = $('#pfToast');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'pfToast';
+    host.className = 'pf-toast';
+    host.setAttribute('role', 'status');
+    host.setAttribute('aria-live', 'polite');
+    document.body.appendChild(host);
+  }
+  host.textContent = message;
+  host.dataset.tone = tone;
+  host.classList.add('is-visible');
+  clearTimeout(profileToast.timer);
+  profileToast.timer = setTimeout(() => host.classList.remove('is-visible'), 2600);
+}
+
+function profileMemberSince(user) {
+  if (!user?.created_at) return '';
+  const date = new Date(user.created_at);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+function profileHeroAvatar(user) {
+  const def = getAvatarDef(user?.avatar);
+  return def
+    ? avatarSvg(def.key, { title: `${def.name} avatar` })
+    : `<span class="pf-hero-initials">${safeHtml(getInitials(user?.name || ''))}</span>`;
+}
+
+function profileAvatarCaption(user) {
+  const def = getAvatarDef(user?.avatar);
+  if (!def) return '<span class="muted">No avatar — your initials are shown.</span>';
+  return `<strong>${safeHtml(def.name)}</strong> <span class="pf-dot" aria-hidden="true">·</span> <em>${safeHtml(def.note)}</em> <span class="pf-ref">${safeHtml(def.ref)}</span>`;
+}
+
+function renderAvatarPicker(user) {
+  const current = getAvatarDef(user?.avatar)?.key || '';
+  const tiles = CH_AVATARS.map((a) => `
+    <label class="pf-avatar-option" title="${safeHtml(a.name)} — ${safeHtml(a.ref)}">
+      <input type="radio" name="pfAvatar" value="${a.key}" ${current === a.key ? 'checked' : ''}>
+      <span class="pf-avatar-tile">${avatarSvg(a.key)}</span>
+      <span class="pf-avatar-name">${safeHtml(a.name)}</span>
+    </label>`).join('');
+
+  return `
+    <div class="pf-avatar-grid" role="radiogroup" aria-label="Choose an avatar">
+      <label class="pf-avatar-option" title="No avatar — show my initials">
+        <input type="radio" name="pfAvatar" value="" ${current ? '' : 'checked'}>
+        <span class="pf-avatar-tile pf-avatar-tile--none"><span>${safeHtml(getInitials(user?.name || ''))}</span></span>
+        <span class="pf-avatar-name">No avatar</span>
+      </label>
+      ${tiles}
+    </div>`;
+}
+
+const PROFILE_PREF_GROUPS = [
+  {
+    title: 'Privacy',
+    items: [
+      { id: 'showEmailPublicly', key: 'show_email_publicly', label: 'Show my email on my requests', hint: 'People can contact you directly.' },
+      { id: 'hideArchivedProjects', key: 'hide_archived_projects', label: 'Hide archived requests', hint: 'Archived requests stay private to you.' },
+      { id: 'excludeClosedProjects', key: 'exclude_closed_projects', label: 'Hide completed requests from listings', hint: 'Closed requests drop out of Explore.' }
+    ]
+  },
+  {
+    title: 'Community',
+    items: [
+      { id: 'allowPrayerRequests', key: 'allow_prayer_requests', label: 'Allow prayers and prayer counters', hint: 'Others can pray for your requests.' },
+      { id: 'allowReplies', key: 'allow_replies', label: 'Allow replies and encouragement', hint: 'Others can leave public messages.' }
+    ]
+  },
+  {
+    title: 'Email',
+    items: [
+      { id: 'receiveEngagementEmails', key: 'receive_engagement_emails', label: 'Twice-weekly prayer request emails', hint: 'A short list of requests to pray for.' }
+    ]
+  }
+];
+
+function renderPreferenceToggles(prefs) {
+  return PROFILE_PREF_GROUPS.map((group) => `
+    <div class="pf-pref-group">
+      <h3>${safeHtml(group.title)}</h3>
+      ${group.items.map((item) => `
+        <label class="pf-switch-row" for="${item.id}">
+          <span class="pf-switch-text">
+            <span class="pf-switch-label">${safeHtml(item.label)}</span>
+            <span class="pf-switch-hint">${safeHtml(item.hint)}</span>
+          </span>
+          <span class="pf-switch">
+            <input type="checkbox" role="switch" id="${item.id}" data-pref-key="${item.key}" ${prefs[item.key] ? 'checked' : ''}>
+            <span class="pf-switch-track" aria-hidden="true"></span>
+          </span>
+        </label>`).join('')}
+    </div>`).join('');
+}
+
+function attachProfileProjectActions(onChanged) {
+  const paths = { archive: 'archive', restore: 'restore', exclude: 'exclude', include: 'include' };
+  const messages = { archive: 'Request archived.', restore: 'Request restored.', exclude: 'Request hidden from listings.', include: 'Request back in listings.' };
+
   $all('[data-project-action]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-project-id');
       const action = btn.getAttribute('data-project-action');
+      if (!id || !paths[action]) return;
 
-      if (!id || !action) return;
-
-      let handled = false;
-
-      if (action === 'archive') {
-        const result = await tryProfileAction(`/projects/${id}/archive`, {}, 'Archive endpoint is not ready in the backend yet.');
-        handled = Boolean(result);
-      }
-
-      if (action === 'restore') {
-        const result = await tryProfileAction(`/projects/${id}/restore`, {}, 'Restore endpoint is not ready in the backend yet.');
-        handled = Boolean(result);
-      }
-
-      if (action === 'exclude') {
-        const result = await tryProfileAction(`/projects/${id}/exclude`, {}, 'Exclude endpoint is not ready in the backend yet.');
-        handled = Boolean(result);
-      }
-
-      if (action === 'include') {
-        const result = await tryProfileAction(`/projects/${id}/include`, {}, 'Include endpoint is not ready in the backend yet.');
-        handled = Boolean(result);
-      }
-
-      if (handled) {
-        await handleProfilePage();
+      btn.disabled = true;
+      try {
+        await api(`/projects/${encodeURIComponent(id)}/${paths[action]}`, { method: 'POST', body: '{}' });
+        profileToast(messages[action]);
+        await onChanged?.();
+      } catch (error) {
+        btn.disabled = false;
+        profileToast(error.message || 'That did not work. Please try again.', 'error');
       }
     });
   });
@@ -2952,297 +3231,356 @@ async function handleProfilePage() {
   if (!root) return;
 
   if (!token) {
-    root.innerHTML = '<section class="card page-card"><h1>Your profile</h1><p>Please sign in first.</p><p><a class="btn" href="/login.html">Sign in</a></p></section>';
+    root.innerHTML = `
+      <section class="pf-card pf-signin">
+        <span class="pf-empty-icon" aria-hidden="true">🕊️</span>
+        <h1>Your profile</h1>
+        <p class="muted">Sign in to manage your details, avatar and requests.</p>
+        <a class="btn" href="${appPath('login.html')}">Sign in</a>
+      </section>`;
     return;
   }
 
-  root.innerHTML = '<section class="card page-card"><p>Loading profile...</p></section>';
+  root.innerHTML = `
+    <div class="pf pf-loading" aria-busy="true">
+      <section class="pf-hero"><span class="pf-hero-avatar pf-skel"></span><div class="pf-hero-text"><span class="pf-skel pf-skel-line"></span><span class="pf-skel pf-skel-line short"></span></div></section>
+    </div>`;
 
+  let user;
+  let projects;
   try {
-    const { user, projects } = await api('/profile');
-    const mergedUser = user;
-    setStoredAuth(token, mergedUser);
-    setAuthUi();
+    ({ user, projects = [] } = await api('/profile'));
+  } catch (error) {
+    root.innerHTML = `<section class="pf-card"><p>${safeHtml(error.message || 'Unable to load your profile.')}</p></section>`;
+    return;
+  }
 
-    const stripeReady = Boolean(mergedUser?.stripe_charges_enabled);
-    const stripeConnected = Boolean(mergedUser?.stripe_account_id);
+  setStoredAuth(token, user);
+  setAuthUi();
 
-    const prefs = normalizeProfilePreferences(mergedUser);
+  const prefs = normalizeProfilePreferences(user);
+  const countsFor = (list) => ({
+    all: list.length,
+    active: list.filter((p) => profileProjectStatus(p) === 'active').length,
+    draft: list.filter((p) => profileProjectStatus(p) === 'draft').length,
+    archived: list.filter((p) => profileProjectStatus(p) === 'archived').length,
+    excluded: list.filter((p) => profileProjectStatus(p) === 'excluded').length
+  });
+  const totals = (list) => list.reduce((acc, p) => {
+    acc.prayers += Number(p.prayer_count || 0);
+    acc.replies += Number(p.reply_count || 0);
+    return acc;
+  }, { prayers: 0, replies: 0 });
 
-    root.innerHTML = `
-      <section class="card page-card">
-        <div class="eyebrow">My profile</div>
-        <h1 style="font-size:2.3rem;">Welcome, ${safeHtml(mergedUser?.name || '')}</h1>
-        <p>Manage your account details and request preferences.</p>
+  const t = totals(projects);
+  const since = profileMemberSince(user);
+  const meta = [
+    user.country ? `<span><span aria-hidden="true">📍</span> ${safeHtml(user.country)}</span>` : '',
+    user.organization_name ? `<span><span aria-hidden="true">⛪</span> ${safeHtml(user.organization_name)}</span>` : '',
+    since ? `<span>Member since ${safeHtml(since)}</span>` : ''
+  ].filter(Boolean).join('');
 
-        <div class="stack profile-sequential-stack">
-            <section class="card panel">
-              <h2>Personal Details</h2>
-              <div class="form-grid">
-                <label class="field">
-                  <span>Name</span>
-                  <input type="text" id="profileName" value="${safeHtml(getProfileFieldValue(mergedUser, 'name'))}" placeholder="Your full name">
-                </label>
-
-                <label class="field">
-                  <span>Email</span>
-                  <input type="email" id="profileEmail" value="${safeHtml(getProfileFieldValue(mergedUser, 'email'))}" placeholder="you@example.com">
-                </label>
-
-                <label class="field">
-                  <span>Country</span>
-                  <select id="profileCountry" autocomplete="country-name"></select>
-                  <small class="muted">Shown next to your prayers and replies (never when you pray anonymously).</small>
-                </label>
-
-                <label class="field">
-                  <span>Continent</span>
-                  <input type="text" id="profileContinent" readonly tabindex="-1" placeholder="Filled in automatically">
-                </label>
-
-                <label class="field">
-                  <span>Church / Organisation</span>
-                  <input type="text" id="profileOrganisation" value="${safeHtml(getProfileFieldValue(mergedUser, 'organization_name', 'organisation_name', 'church_name'))}" placeholder="Optional">
-                </label>
-              </div>
-
-              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px;">
-                <button class="btn" id="saveProfileBtn" type="button">Save profile</button>
-                ${isVerifiedAdmin() ? '<a class="btn-outline" href="/admin.html">Open admin page</a>' : ''}
-              </div>
-            </section>
-
-            <section class="card panel">
-              <h2>Preferences</h2>
-              <div class="form-grid">
-                <label class="checkbox-field">
-                  <input type="checkbox" id="showEmailPublicly" ${prefs.show_email_publicly ? 'checked' : ''}>
-                  <span>Show my email publicly on projects</span>
-                </label>
-
-                <label class="checkbox-field">
-                  <input type="checkbox" id="allowPrayerRequests" ${prefs.allow_prayer_requests ? 'checked' : ''}>
-                  <span>Allow prayer support and prayer counters</span>
-                </label>
-
-                <label class="checkbox-field">
-                  <input type="checkbox" id="allowReplies" ${prefs.allow_replies ? 'checked' : ''}>
-                  <span>Allow public replies and encouragement messages</span>
-                </label>
-
-                <label class="checkbox-field">
-                  <input type="checkbox" id="hideArchivedProjects" ${prefs.hide_archived_projects ? 'checked' : ''}>
-                  <span>Hide archived projects from my public profile</span>
-                </label>
-
-                <label class="checkbox-field">
-                  <input type="checkbox" id="excludeClosedProjects" ${prefs.exclude_closed_projects ? 'checked' : ''}>
-                  <span>Exclude completed / closed projects from public listings</span>
-                </label>
-
-                <label class="checkbox-field">
-                  <input type="checkbox" id="receiveEngagementEmails" ${prefs.receive_engagement_emails ? 'checked' : ''}>
-                  <span>Receive twice-weekly prayer request emails</span>
-                </label>
-              </div>
-
-              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px;">
-                <button class="btn" id="savePreferencesBtn" type="button">Save preferences</button>
-              </div>
-            </section>
-
-            <section class="card panel">
-              <h2>Account Options</h2>
-              <div style="display:flex;gap:12px;flex-wrap:wrap;">
-                <button class="btn-outline" id="downloadDataBtn" type="button">Download my data</button>
-                <button class="btn-outline" id="changePasswordBtn" type="button">Change password</button>
-                <button class="btn-outline" id="deactivateAccountBtn" type="button">Deactivate account</button>
-              </div>
-            </section>
-
-            <section class="card panel">
-              <h2>My Requests</h2>
-              <p class="muted">Requests you submitted on ChristHelper.</p>
-
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 16px;">
-                <button class="btn-outline" type="button" data-project-filter="all">All</button>
-                <button class="btn-outline" type="button" data-project-filter="active">Active</button>
-                <button class="btn-outline" type="button" data-project-filter="draft">Drafts</button>
-                <button class="btn-outline" type="button" data-project-filter="archived">Archived</button>
-                <button class="btn-outline" type="button" data-project-filter="excluded">Excluded</button>
-              </div>
-
-              <div id="profileProjectsList" class="list"></div>
-
-              <div style="margin-top:16px;">
-                <a class="btn" href="/submit.html">Submit new request</a>
-              </div>
-            </section>
+  root.innerHTML = `
+    <div class="pf">
+      <section class="pf-hero">
+        <a class="pf-hero-avatar" href="#pf-avatar" aria-label="Change your avatar" data-pf-hero-avatar>
+          ${profileHeroAvatar(user)}
+          <span class="pf-hero-avatar-edit" aria-hidden="true">✎</span>
+        </a>
+        <div class="pf-hero-text">
+          <span class="pf-eyebrow">My profile</span>
+          <h1 data-pf-hero-name>${safeHtml(user.name || 'Friend')}</h1>
+          <p class="pf-hero-email">${safeHtml(user.email || '')}${user.email_verified ? ' <span class="pf-verified" title="Email verified">✓ Verified</span>' : ''}</p>
+          ${meta ? `<div class="pf-hero-meta">${meta}</div>` : ''}
         </div>
+        <dl class="pf-stats">
+          <div><dt>Requests</dt><dd data-pf-stat="requests">${projects.length}</dd></div>
+          <div><dt>Prayers received</dt><dd data-pf-stat="prayers">${t.prayers}</dd></div>
+          <div><dt>Replies received</dt><dd data-pf-stat="replies">${t.replies}</dd></div>
+        </dl>
       </section>
-    `;
 
-    setupCountryContinentFields($('#profileCountry'), $('#profileContinent'), getProfileFieldValue(mergedUser, 'country'));
-    if (!$('#profileContinent')?.value && mergedUser?.continent) $('#profileContinent').value = mergedUser.continent;
+      <nav class="pf-tabs" aria-label="Profile sections">
+        <a href="#pf-details">Details</a>
+        <a href="#pf-avatar">Avatar</a>
+        <a href="#pf-preferences">Preferences</a>
+        <a href="#pf-requests">My requests</a>
+        <a href="#pf-account">Account</a>
+        ${isVerifiedAdmin() ? `<a href="${appPath('admin.html')}" class="pf-tab-admin">Admin</a>` : ''}
+      </nav>
 
-    let activeProjectFilter = 'all';
-    renderProfileProjectList(projects, activeProjectFilter);
-    attachProfileProjectActions(projects);
+      <div class="pf-grid">
+        <section class="pf-card" id="pf-details" aria-labelledby="pfDetailsTitle">
+          <header class="pf-card-head">
+            <h2 id="pfDetailsTitle">Personal details</h2>
+            <p>How you appear to others on ChristHelper.</p>
+          </header>
+          <form id="pfDetailsForm" class="pf-form" novalidate>
+            <label class="pf-field">
+              <span>Name</span>
+              <input type="text" id="profileName" value="${safeHtml(getProfileFieldValue(user, 'name'))}" placeholder="Your full name" autocomplete="name" required>
+            </label>
+            <label class="pf-field">
+              <span>Email</span>
+              <input type="email" id="profileEmail" value="${safeHtml(getProfileFieldValue(user, 'email'))}" placeholder="you@example.com" autocomplete="email" required>
+            </label>
+            <div class="pf-form-row">
+              <label class="pf-field">
+                <span>Country</span>
+                <select id="profileCountry" autocomplete="country-name"></select>
+              </label>
+              <label class="pf-field">
+                <span>Continent</span>
+                <input type="text" id="profileContinent" readonly tabindex="-1" placeholder="Filled in automatically">
+              </label>
+            </div>
+            <p class="pf-field-hint">Your country is shown next to your prayers and replies, never when you pray anonymously.</p>
+            <label class="pf-field">
+              <span>Church / organisation <em>optional</em></span>
+              <input type="text" id="profileOrganisation" value="${safeHtml(getProfileFieldValue(user, 'organization_name', 'organisation_name', 'church_name'))}" placeholder="e.g. St Paul's Church" autocomplete="organization">
+            </label>
+            <div class="pf-form-actions">
+              <button class="btn" id="saveProfileBtn" type="submit" disabled>Save changes</button>
+              <span class="pf-save-state" data-pf-details-state></span>
+            </div>
+          </form>
+        </section>
 
-    $all('[data-project-filter]').forEach((btn) => {
+        <section class="pf-card" id="pf-avatar" aria-labelledby="pfAvatarTitle">
+          <header class="pf-card-head">
+            <h2 id="pfAvatarTitle">Your avatar</h2>
+            <p>Pick a symbol from Scripture. It appears quietly next to your prayers and replies — never when you pray anonymously.</p>
+          </header>
+          <div class="pf-avatar-current">
+            <span class="pf-avatar-preview" data-pf-avatar-preview>${profileHeroAvatar(user)}</span>
+            <p data-pf-avatar-caption>${profileAvatarCaption(user)}</p>
+          </div>
+          ${renderAvatarPicker(user)}
+        </section>
+
+        <section class="pf-card pf-card--wide" id="pf-preferences" aria-labelledby="pfPrefsTitle">
+          <header class="pf-card-head">
+            <h2 id="pfPrefsTitle">Preferences</h2>
+            <p>Changes save automatically.</p>
+          </header>
+          <div class="pf-prefs">${renderPreferenceToggles(prefs)}</div>
+        </section>
+
+        <section class="pf-card pf-card--wide" id="pf-requests" aria-labelledby="pfRequestsTitle">
+          <header class="pf-card-head pf-card-head--row">
+            <div>
+              <h2 id="pfRequestsTitle">My requests</h2>
+              <p>Requests you have shared on ChristHelper.</p>
+            </div>
+            <a class="btn" href="${appPath('submit.html')}">+ New request</a>
+          </header>
+          <div class="pf-segment" role="tablist" aria-label="Filter requests" data-pf-filters></div>
+          <div id="profileProjectsList" class="pf-request-list"></div>
+        </section>
+
+        <section class="pf-card pf-card--wide" id="pf-account" aria-labelledby="pfAccountTitle">
+          <header class="pf-card-head">
+            <h2 id="pfAccountTitle">Account</h2>
+            <p>Security and your data.</p>
+          </header>
+          <div class="pf-account-list">
+            <div class="pf-account-row">
+              <div><strong>Password</strong><span>We will email you a code to set a new password.</span></div>
+              <button class="pf-btn" id="changePasswordBtn" type="button">Change password</button>
+            </div>
+            <div class="pf-account-row">
+              <div><strong>Your data</strong><span>Download your profile, requests and responses as a JSON file.</span></div>
+              <button class="pf-btn" id="downloadDataBtn" type="button">Download my data</button>
+            </div>
+            <div class="pf-account-row pf-account-row--danger">
+              <div><strong>Deactivate account</strong><span>Your requests are archived and you are signed out.</span></div>
+              <button class="pf-btn pf-btn--danger" id="deactivateAccountBtn" type="button">Deactivate</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+
+  /* ----- details form ----- */
+  setupCountryContinentFields($('#profileCountry'), $('#profileContinent'), getProfileFieldValue(user, 'country'));
+  if (!$('#profileContinent')?.value && user?.continent) $('#profileContinent').value = user.continent;
+
+  const detailsForm = $('#pfDetailsForm');
+  const saveBtn = $('#saveProfileBtn');
+  const detailsState = root.querySelector('[data-pf-details-state]');
+  const readDetails = () => ({
+    name: $('#profileName')?.value?.trim() || '',
+    email: $('#profileEmail')?.value?.trim() || '',
+    country: $('#profileCountry')?.value?.trim() || '',
+    continent: $('#profileContinent')?.value?.trim() || '',
+    organization_name: $('#profileOrganisation')?.value?.trim() || ''
+  });
+  let savedDetails = JSON.stringify(readDetails());
+  const syncDirty = () => {
+    const dirty = JSON.stringify(readDetails()) !== savedDetails;
+    saveBtn.disabled = !dirty;
+    if (dirty) detailsState.textContent = 'Unsaved changes';
+    else if (detailsState.textContent === 'Unsaved changes') detailsState.textContent = '';
+  };
+  detailsForm.addEventListener('input', syncDirty);
+  detailsForm.addEventListener('change', () => setTimeout(syncDirty, 0));
+
+  detailsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const payload = readDetails();
+    if (!payload.name) { profileToast('Please enter your name.', 'error'); $('#profileName')?.focus(); return; }
+    if (!/^\S+@\S+\.\S+$/.test(payload.email)) { profileToast('Please enter a valid email.', 'error'); $('#profileEmail')?.focus(); return; }
+
+    saveBtn.disabled = true;
+    detailsState.textContent = 'Saving…';
+    try {
+      const data = await api('/profile/update', { method: 'POST', body: JSON.stringify(payload) });
+      if (data?.user) {
+        user = data.user;
+        setStoredAuth(token, data.user);
+        setAuthUi();
+      }
+      savedDetails = JSON.stringify(readDetails());
+      detailsState.textContent = 'Saved';
+      root.querySelector('[data-pf-hero-name]').textContent = user.name || 'Friend';
+      profileToast('Profile updated.');
+    } catch (error) {
+      detailsState.textContent = '';
+      saveBtn.disabled = false;
+      profileToast(error.message || 'Could not save your profile.', 'error');
+    }
+  });
+
+  /* ----- avatar picker ----- */
+  const applyAvatarPreview = (nextUser) => {
+    const heroAvatar = root.querySelector('[data-pf-hero-avatar]');
+    heroAvatar.innerHTML = `${profileHeroAvatar(nextUser)}<span class="pf-hero-avatar-edit" aria-hidden="true">✎</span>`;
+    root.querySelector('[data-pf-avatar-preview]').innerHTML = profileHeroAvatar(nextUser);
+    root.querySelector('[data-pf-avatar-caption]').innerHTML = profileAvatarCaption(nextUser);
+  };
+
+  $all('input[name="pfAvatar"]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const previous = user.avatar || '';
+      const avatar = input.value;
+      applyAvatarPreview({ ...user, avatar });
+      try {
+        const data = await api('/profile/avatar', { method: 'POST', body: JSON.stringify({ avatar }) });
+        user = data?.user || { ...user, avatar };
+        setStoredAuth(token, user);
+        setAuthUi();
+        profileToast(avatar ? `${getAvatarDef(avatar)?.name || 'Avatar'} chosen.` : 'Avatar removed.');
+      } catch (error) {
+        applyAvatarPreview({ ...user, avatar: previous });
+        const prevInput = root.querySelector(`input[name="pfAvatar"][value="${previous}"]`);
+        if (prevInput) prevInput.checked = true;
+        profileToast(error.message || 'Could not update your avatar.', 'error');
+      }
+    });
+  });
+
+  /* ----- preferences (auto-save) ----- */
+  $all('[data-pref-key]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const key = input.getAttribute('data-pref-key');
+      const value = input.checked;
+      input.disabled = true;
+      try {
+        const data = await api('/profile/preferences', { method: 'POST', body: JSON.stringify({ [key]: value }) });
+        if (data?.user) {
+          user = data.user;
+          setStoredAuth(token, data.user);
+        }
+        profileToast('Preference saved.');
+      } catch (error) {
+        input.checked = !value;
+        profileToast(error.message || 'Could not save that preference.', 'error');
+      } finally {
+        input.disabled = false;
+      }
+    });
+  });
+
+  /* ----- requests ----- */
+  let activeProjectFilter = 'all';
+  const filterHost = root.querySelector('[data-pf-filters]');
+  const renderRequests = () => {
+    const counts = countsFor(projects);
+    filterHost.innerHTML = ['all', 'active', 'draft', 'archived', 'excluded'].map((key) => `
+      <button type="button" role="tab" aria-selected="${key === activeProjectFilter}" class="${key === activeProjectFilter ? 'is-active' : ''}" data-project-filter="${key}">
+        ${key === 'all' ? 'All' : safeHtml(PROFILE_STATUS_LABELS[key])}<span class="pf-count">${counts[key]}</span>
+      </button>`).join('');
+    filterHost.querySelectorAll('[data-project-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeProjectFilter = btn.getAttribute('data-project-filter') || 'all';
-        renderProfileProjectList(projects, activeProjectFilter);
-        attachProfileProjectActions(projects);
+        renderRequests();
       });
     });
+    renderProfileProjectList(projects, activeProjectFilter);
+    attachProfileProjectActions(async () => {
+      const data = await api('/profile');
+      projects = data.projects || [];
+      const next = totals(projects);
+      root.querySelector('[data-pf-stat="requests"]').textContent = projects.length;
+      root.querySelector('[data-pf-stat="prayers"]').textContent = next.prayers;
+      root.querySelector('[data-pf-stat="replies"]').textContent = next.replies;
+      renderRequests();
+    });
+  };
+  renderRequests();
 
-    $('#saveProfileBtn')?.addEventListener('click', async () => {
-      const payload = {
-        name: $('#profileName')?.value?.trim() || '',
-        email: $('#profileEmail')?.value?.trim() || '',
-        country: $('#profileCountry')?.value?.trim() || '',
-        continent: $('#profileContinent')?.value?.trim() || '',
-        organization_name: $('#profileOrganisation')?.value?.trim() || ''
-      };
-
-      try {
-        const data = await api('/profile/update', {
-          method: 'POST',
-          body: JSON.stringify(payload)
-        });
-
-        if (data?.user) {
-          setStoredAuth(token, data.user);
-          setAuthUi();
-        }
-        alert('Profile updated successfully.');
-      } catch (error) {
-        alert(error.message || 'Profile update endpoint is not ready yet.');
+  /* ----- account ----- */
+  $('#downloadDataBtn')?.addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    try {
+      const data = await api('/profile/export');
+      if (data?.url) {
+        window.location.href = data.url;
+        return;
       }
-    });
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `christhelper-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      profileToast('Your data is downloading.');
+    } catch (error) {
+      profileToast(error.message || 'Could not export your data.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
-    $('#savePreferencesBtn')?.addEventListener('click', async () => {
-      const payload = {
-        show_email_publicly: $('#showEmailPublicly')?.checked || false,
-        allow_financial_support: prefs.allow_financial_support,
-        allow_prayer_requests: $('#allowPrayerRequests')?.checked || false,
-        allow_replies: $('#allowReplies')?.checked || false,
-        hide_archived_projects: $('#hideArchivedProjects')?.checked || false,
-        exclude_closed_projects: $('#excludeClosedProjects')?.checked || false,
-        receive_engagement_emails: $('#receiveEngagementEmails')?.checked !== false
-      };
+  $('#changePasswordBtn')?.addEventListener('click', async (event) => {
+    const email = user?.email || '';
+    if (!email) return;
+    if (!window.confirm(`We will email a reset code to ${email}. Continue?`)) return;
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    try {
+      await api('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+      window.location.href = appPath(`reset-password.html?email=${encodeURIComponent(email)}&sent=1`);
+    } catch (error) {
+      btn.disabled = false;
+      profileToast(error.message || 'Could not send the reset code.', 'error');
+    }
+  });
 
-      try {
-        const data = await api('/profile/preferences', {
-          method: 'POST',
-          body: JSON.stringify(payload)
-        });
-
-        if (data?.user) {
-          setStoredAuth(token, data.user);
-          setAuthUi();
-        }
-        alert('Preferences saved successfully.');
-      } catch (error) {
-        alert(error.message || 'Preferences endpoint is not ready yet.');
-      }
-    });
-
-    $('#connectStripeNoticeBtn')?.addEventListener('click', () => $('#connectStripeBtn')?.click());
-
-    $('#connectStripeBtn')?.addEventListener('click', async () => {
-      try {
-        trackEvent('stripe_onboarding_started', { page_path: window.location.pathname });
-        const data = await api('/stripe/connect/onboard', {
-          method: 'POST',
-          body: JSON.stringify({
-            refresh_url: appPath('profile.html?stripe=refresh'),
-            return_url: appPath('profile.html?stripe=return')
-          })
-        });
-
-        if (data.url) window.location.href = data.url;
-      } catch (error) {
-        alert(error.message);
-      }
-    });
-
-    $('#refreshStripeBtn')?.addEventListener('click', async () => {
-      try {
-        await refreshCurrentUser();
-        location.reload();
-      } catch (error) {
-        alert(error.message);
-      }
-    });
-
-    $('#openStripeDashboardBtn')?.addEventListener('click', openStripeDashboard);
-    $('#refreshStripeSummaryBtn')?.addEventListener('click', async () => {
-      try {
-        await refreshCurrentUser();
-        await handleProfilePage();
-      } catch (error) {
-        alert(error.message || 'Unable to refresh Stripe earnings.');
-      }
-    });
-
-    $('#disconnectStripeBtn')?.addEventListener('click', async () => {
-      const ok = window.confirm('Are you sure you want to disconnect Stripe from your profile?');
-      if (!ok) return;
-
-      try {
-        const data = await api('/stripe/connect/disconnect', {
-          method: 'POST',
-          body: JSON.stringify({})
-        });
-
-        if (data?.user) {
-          setStoredAuth(token, data.user);
-          setAuthUi();
-        }
-        alert('Stripe account disconnected.');
-        location.reload();
-      } catch (error) {
-        alert(error.message || 'Disconnect Stripe endpoint is not ready yet.');
-      }
-    });
-
-    $('#downloadDataBtn')?.addEventListener('click', async () => {
-      try {
-        const data = await api('/profile/export');
-        if (data?.url) {
-          window.location.href = data.url;
-          return;
-        }
-        alert('Export ready.');
-      } catch (error) {
-        alert(error.message || 'Data export endpoint is not ready yet.');
-      }
-    });
-
-    $('#changePasswordBtn')?.addEventListener('click', () => {
-      alert('Change password flow can be added next. If you want, I can update the backend and login flow for it.');
-    });
-
-    $('#deactivateAccountBtn')?.addEventListener('click', async () => {
-      const ok = window.confirm('Are you sure you want to deactivate your account?');
-      if (!ok) return;
-
-      try {
-        await api('/profile/deactivate', {
-          method: 'POST',
-          body: JSON.stringify({})
-        });
-        alert('Your account has been deactivated.');
-        logout();
-      } catch (error) {
-        alert(error.message || 'Deactivate account endpoint is not ready yet.');
-      }
-    });
-  } catch (error) {
-    root.innerHTML = `<section class="card page-card"><p>${safeHtml(error.message)}</p></section>`;
-  }
+  $('#deactivateAccountBtn')?.addEventListener('click', async () => {
+    const ok = window.confirm('Deactivate your account? Your requests will be archived and you will be signed out.');
+    if (!ok) return;
+    try {
+      await api('/profile/deactivate', { method: 'POST', body: JSON.stringify({}) });
+      logout();
+    } catch (error) {
+      profileToast(error.message || 'Could not deactivate your account.', 'error');
+    }
+  });
 }
 
 

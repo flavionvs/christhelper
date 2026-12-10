@@ -1153,6 +1153,30 @@ function getAdminUserView(db, user) {
   };
 }
 
+// Biblical avatars a person can pick on their profile ('' = no avatar, initials are shown).
+// Keep in sync with CH_AVATARS in frontend/js/app.js.
+const AVATAR_KEYS = new Set(['lamb', 'dove', 'fish', 'cross', 'olive', 'lamp', 'bread', 'vine', 'staff', 'ark', 'star', 'crown']);
+
+function normalizeAvatarKey(value) {
+  const key = String(value || '').trim().toLowerCase();
+  return AVATAR_KEYS.has(key) ? key : '';
+}
+
+// Avatar of the account behind a prayer/reply. Looked up live so a profile change shows
+// everywhere; never shown for anonymous responses or deactivated accounts.
+function responderAvatar(db, item) {
+  if (!item || !item.user_id || item.is_anonymous) return '';
+  if (String(item.name || '').trim().toLowerCase() === 'anonymous') return '';
+  const account = (db.users || []).find((user) => String(user.id) === String(item.user_id));
+  if (!account || account.is_active === false) return '';
+  return normalizeAvatarKey(account.avatar);
+}
+
+function withAvatar(db, rawItem, publicItem) {
+  const avatar = responderAvatar(db, rawItem);
+  return avatar ? { ...publicItem, avatar } : publicItem;
+}
+
 function publicUser(user) {
   if (!user) return null;
   return {
@@ -1168,6 +1192,8 @@ function publicUser(user) {
     country: user.country || '',
     continent: user.continent || detectContinentFromCountry(user.country) || '',
     organization_name: user.organization_name || '',
+    avatar: normalizeAvatarKey(user.avatar),
+    created_at: user.created_at || null,
     show_email_publicly: Boolean(user.show_email_publicly),
     allow_financial_support: user.allow_financial_support !== false,
     allow_prayer_requests: user.allow_prayer_requests !== false,
@@ -1371,7 +1397,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
     if (existingPrayer) {
       return {
         kind,
-        item: clone(publicPrayer(existingPrayer)),
+        item: clone(withAvatar(db, existingPrayer, publicPrayer(existingPrayer))),
         internalItem: clone(existingPrayer),
         message: 'Prayer support recorded. Thank you.',
         duplicate: true
@@ -1393,7 +1419,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
     db.prayers.push(prayer);
     return {
       kind,
-      item: clone(publicPrayer(prayer)),
+      item: clone(withAvatar(db, prayer, publicPrayer(prayer))),
       internalItem: clone(prayer),
       message: 'Prayer support recorded. Thank you.'
     };
@@ -1407,7 +1433,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
   if (existingReply) {
     return {
       kind,
-      item: clone(publicReply(existingReply)),
+      item: clone(withAvatar(db, existingReply, publicReply(existingReply))),
       internalItem: clone(existingReply),
       message: 'Your response has been sent.',
       duplicate: true
@@ -1430,7 +1456,7 @@ function createProjectResponse(db, projectId, payload = {}, actorUser = null) {
 
   return {
     kind,
-    item: clone(publicReply(reply)),
+    item: clone(withAvatar(db, reply, publicReply(reply))),
     internalItem: clone(reply),
     message: 'Your response has been sent.'
   };
@@ -1745,7 +1771,7 @@ app.get('/profile', authRequired, async (req, res) => {
 });
 
 app.post('/profile/update', authRequired, (req, res) => {
-  const { name, email, country, continent, organization_name } = req.body || {};
+  const { name, email, country, continent, organization_name, avatar } = req.body || {};
 
   const updated = withDb((db) => {
     const user = db.users.find((item) => item.id === req.user.id);
@@ -1765,6 +1791,7 @@ app.post('/profile/update', authRequired, (req, res) => {
       user.continent = location.continent;
     }
     if (organization_name !== undefined) user.organization_name = String(organization_name).trim();
+    if (avatar !== undefined) user.avatar = normalizeAvatarKey(avatar);
 
     for (const project of db.projects) {
       if (project.created_by === req.user.id) {
@@ -1779,6 +1806,23 @@ app.post('/profile/update', authRequired, (req, res) => {
 
   if (updated?.error) return res.status(updated.status || 400).json({ error: updated.error });
   res.json({ message: 'Profile updated', user: updated.user });
+});
+
+app.post('/profile/avatar', authRequired, (req, res) => {
+  const requested = String(req.body?.avatar ?? '').trim().toLowerCase();
+  if (requested && !AVATAR_KEYS.has(requested)) {
+    return res.status(400).json({ error: 'Unknown avatar' });
+  }
+
+  const updated = withDb((db) => {
+    const user = db.users.find((item) => item.id === req.user.id);
+    if (!user) return null;
+    user.avatar = requested;
+    return publicUser(user);
+  });
+
+  if (!updated) return res.status(404).json({ error: 'User not found' });
+  res.json({ message: requested ? 'Avatar updated' : 'Avatar removed', user: updated });
 });
 
 app.post('/profile/preferences', authRequired, (req, res) => {
@@ -2152,9 +2196,17 @@ app.get(['/projects/:id','/api/projects/:id'], (req, res) => {
     .slice(0, 20);
 
   res.json({
-    project: publicProject(project),
-    prayers: clone(prayers.map(publicPrayer)),
-    replies: clone(replies.map((item) => publicReply(item, { includeEmail: canViewPrivateResponses }))),
+    project: (() => {
+      const result = publicProject(project);
+      if (!project.is_anonymous) {
+        const owner = (db.users || []).find((user) => String(user.id) === String(project.created_by));
+        const avatar = owner && owner.is_active !== false ? normalizeAvatarKey(owner.avatar) : '';
+        if (avatar) result.requester_avatar = avatar;
+      }
+      return result;
+    })(),
+    prayers: clone(prayers.map((item) => withAvatar(db, item, publicPrayer(item)))),
+    replies: clone(replies.map((item) => withAvatar(db, item, publicReply(item, { includeEmail: canViewPrivateResponses })))),
     updates: clone(updates),
     viewer: {
       logged_in: Boolean(actorUser),
